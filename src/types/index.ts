@@ -32,7 +32,7 @@ export interface SchoolTenant {
 
 export type PaymentStatus = 'paid' | 'partial' | 'unpaid' | 'overdue';
 
-export type AttendanceLogStatus = 'present' | 'absent_counted' | 'absent_uncounted' | 'renewed' | 'payment' | 'single_session';
+export type AttendanceLogStatus = 'present' | 'late' | 'absent_counted' | 'absent_uncounted' | 'renewed' | 'payment' | 'single_session';
 
 export interface SessionAttendanceLog {
   id: string;

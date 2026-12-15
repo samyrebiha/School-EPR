@@ -81,8 +81,7 @@ export const Schedule: React.FC = () => {
   return (
     <div>
       <PageHeader
-        title="الجدول والتوقيت الأسبوعي"
-        description="عرض الحصص المبرمجة حسب الأيام، القاعات المخصصة، وتوزيع الأساتذة مع التركيز على حصص اليوم"
+        title="الجدول والتوقيت"
       />
 
       {/* Quick Day Switcher Pills */}

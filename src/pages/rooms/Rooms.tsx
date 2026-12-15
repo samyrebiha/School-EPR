@@ -186,8 +186,7 @@ export const Rooms: React.FC<RoomsProps> = ({
   return (
     <div>
       <PageHeader
-        title="إدارة القاعات والمخابر"
-        description="متابعة جاهزية القاعات، السعة الاستيعابية، والتجهيزات المتوفرة"
+        title="القاعات"
         actions={
           <Button
             variant="primary"

@@ -42,6 +42,12 @@ export function getAttendanceLogTimestamp(log: SessionAttendanceLog): number {
   return 0;
 }
 
+export function isAttendedLogStatus(l?: SessionAttendanceLog | null): boolean {
+  if (!l) return false;
+  const st = l.status || l.type;
+  return st === 'present' || st === 'late' || st === 'single_session';
+}
+
 /**
  * Checks if the student was registered for attendance within the last 2 hours (120 minutes).
  */
@@ -52,14 +58,7 @@ export function checkAttendance2HourCooldown(student: Student, nowMs: number = D
   lastLog?: SessionAttendanceLog;
 } {
   const logs = student.attendanceLogs || [];
-  const attendanceLogs = logs.filter(
-    (l) =>
-      l &&
-      (l.status === 'present' ||
-        l.type === 'present' ||
-        l.status === 'single_session' ||
-        l.type === 'single_session')
-  );
+  const attendanceLogs = logs.filter((l) => isAttendedLogStatus(l));
 
   if (attendanceLogs.length === 0) {
     return { inCooldown: false, remainingMinutes: 0 };
@@ -115,15 +114,7 @@ export function validateStudentAttendanceRegistration(
   // A student can NEVER attend more than 1 session on the same day in the same group.
   const todayStr = new Date(nowMs).toISOString().split('T')[0];
   const logs = student.attendanceLogs || [];
-  const existingTodayLog = logs.find(
-    (l) =>
-      l &&
-      l.date === todayStr &&
-      (l.status === 'present' ||
-        l.type === 'present' ||
-        l.status === 'single_session' ||
-        l.type === 'single_session')
-  );
+  const existingTodayLog = logs.find((l) => l && l.date === todayStr && isAttendedLogStatus(l));
 
   if (existingTodayLog) {
     const timeFormatted = existingTodayLog.time || 'اليوم';
@@ -208,7 +199,7 @@ export function calculateCurrentGroupSession(course?: { enrolledList?: Student[]
     const cycleLogs = renewIdx === -1 ? logs : logs.slice(0, renewIdx);
     const validLogs = cycleLogs.filter((l) => {
       const st = l.status || l.type;
-      return st === 'present' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session';
+      return st === 'present' || st === 'late' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session';
     });
 
     const attendedCount = Math.max(s.attendedSessions || 0, validLogs.length);
@@ -216,13 +207,7 @@ export function calculateCurrentGroupSession(course?: { enrolledList?: Student[]
       maxSessions = attendedCount;
     }
 
-    if (
-      logs.some(
-        (l) =>
-          l.date === todayStr &&
-          (l.status === 'present' || l.status === 'single_session' || l.type === 'present' || l.type === 'single_session')
-      )
-    ) {
+    if (logs.some((l) => l.date === todayStr && isAttendedLogStatus(l))) {
       hasAttendanceToday = true;
     }
   }

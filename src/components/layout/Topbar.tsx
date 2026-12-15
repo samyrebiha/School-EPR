@@ -1,20 +1,19 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React from 'react';
 import {
   Search,
   Building,
-  LogOut,
   Menu,
-  UserCheck,
   Settings,
   RefreshCw,
   CheckCheck,
   WifiOff,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import { useSchool } from '../../contexts/SchoolContext';
-import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { useNetwork } from '../../contexts/NetworkContext';
-import { NotificationBell } from './NotificationBell';
+import { useTheme } from '../../contexts/ThemeContext';
 
 export interface TopbarProps {
   onOpenSearch: () => void;
@@ -32,7 +31,6 @@ export const Topbar: React.FC<TopbarProps> = ({
   onNavigate,
 }) => {
   const { currentSchool } = useSchool();
-  const { logout, isReceptionMode, isAdminMode, switchToReception, switchToAdmin } = useAuth();
   const {
     isAutoSaving,
     lastSavedTime,
@@ -42,22 +40,9 @@ export const Topbar: React.FC<TopbarProps> = ({
     pendingOfflineCount,
   } = useData();
   const { isOnline, openOfflineModal } = useNetwork();
+  const { isDark, toggleTheme } = useTheme();
 
-  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
-  const userMenuRef = useRef<HTMLDivElement>(null);
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
-        setIsUserMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const schoolInitial = currentSchool?.name ? currentSchool.name.trim().slice(0, 1) : 'م';
+  const schoolInitial = currentSchool?.name ? currentSchool.name.trim().slice(0, 1) : 'ن';
 
   return (
     <header className="saas-topbar">
@@ -139,7 +124,7 @@ export const Topbar: React.FC<TopbarProps> = ({
         >
           <Search size={16} color="var(--color-text-muted)" style={{ flexShrink: 0 }} />
           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            بحث سريع في المنصة...
+            بحث سريع...
           </span>
           <span
             className="md:hidden"
@@ -238,7 +223,7 @@ export const Topbar: React.FC<TopbarProps> = ({
               }
             >
               <CheckCheck size={14} color="#16a34a" />
-              <span className="sm:hidden">تم الحفظ تلقائياً</span>
+              <span className="sm:hidden">محفوظ</span>
             </div>
           )}
         </div>
@@ -281,25 +266,31 @@ export const Topbar: React.FC<TopbarProps> = ({
           </span>
         </button>
 
-        {/* Mode Indicator Badge */}
-        <div
+        {/* Dark / Light Mode Toggle */}
+        <button
+          type="button"
+          onClick={toggleTheme}
+          title={isDark ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن (أسود وأبيض)'}
+          aria-label={isDark ? 'الوضع الفاتح' : 'الوضع الداكن'}
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 'var(--space-1-5)',
             padding: 'var(--space-1-5) var(--space-2-5)',
-            backgroundColor: 'var(--color-bg-surface-secondary)',
-            border: '1px solid var(--color-border)',
+            backgroundColor: isDark ? '#ffffff' : 'var(--color-bg-surface-secondary)',
+            border: `1px solid ${isDark ? '#ffffff' : 'var(--color-border)'}`,
             borderRadius: 'var(--radius-md)',
             fontSize: '0.75rem',
-            fontWeight: 600,
-            color: 'var(--color-text-secondary)',
+            fontWeight: 700,
+            color: isDark ? '#000000' : 'var(--color-text-secondary)',
+            cursor: 'pointer',
+            transition: 'all var(--transition-fast)',
+            minHeight: '34px',
           }}
-          title="نظام الحضور والعمليات اليومية"
         >
-          <UserCheck size={14} color="var(--color-primary)" />
-          <span>منظومة الحضور الميداني</span>
-        </div>
+          {isDark ? <Sun size={14} color="#000000" /> : <Moon size={14} color="var(--color-text-secondary)" />}
+          <span className="sm:hidden">{isDark ? 'فاتح' : 'داكن'}</span>
+        </button>
 
         {/* Quick Settings Button */}
         {onNavigate && (
@@ -327,138 +318,42 @@ export const Topbar: React.FC<TopbarProps> = ({
           </button>
         )}
 
-        {/* Notifications & System Updates Bell */}
-        <NotificationBell />
-
-        {/* School Name Badge */}
+        {/* School Identity Badge (Al-Noor) */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 'var(--space-2)',
-            padding: 'var(--space-1-5) var(--space-3)',
+            padding: '4px 10px 4px 12px',
             backgroundColor: 'var(--color-bg-surface-secondary)',
             border: '1px solid var(--color-border)',
             borderRadius: 'var(--radius-md)',
-            fontSize: '0.8125rem',
-            fontWeight: 600,
-            color: 'var(--color-text-primary)',
-            minHeight: '36px',
+            minHeight: '38px',
           }}
         >
-          <Building size={16} color="var(--color-primary)" style={{ flexShrink: 0 }} />
-          <span className="school-name-text">
-            {currentSchool.name}
-          </span>
-        </div>
-
-        {/* School User Profile Dropdown */}
-        <div style={{ position: 'relative' }} ref={userMenuRef}>
-          <button
-            onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
+          <div
             style={{
+              width: '28px',
+              height: '28px',
+              borderRadius: '50%',
+              backgroundColor: 'var(--color-primary-light)',
+              color: 'var(--color-primary)',
               display: 'flex',
               alignItems: 'center',
-              gap: 'var(--space-2)',
-              padding: 'var(--space-1) var(--space-2)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid transparent',
-              transition: 'background var(--transition-fast)',
-              cursor: 'pointer',
-              minHeight: 'var(--size-touch-min)',
+              justifyContent: 'center',
+              fontWeight: 800,
+              fontSize: '0.8125rem',
+              flexShrink: 0,
             }}
-            aria-label="قائمة المستخدم"
           >
-            <div
-              style={{
-                width: '38px',
-                height: '38px',
-                borderRadius: '50%',
-                backgroundColor: 'var(--color-primary-light)',
-                color: 'var(--color-primary)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontWeight: 700,
-                fontSize: '0.9375rem',
-                flexShrink: 0,
-              }}
-            >
-              {schoolInitial}
-            </div>
-            <div className="user-info-text" style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--color-text-primary)', lineHeight: 1.2 }}>
-                {currentSchool.name}
-              </div>
-              <div style={{ fontSize: '0.6875rem', color: 'var(--color-text-muted)', marginTop: '2px' }}>
-                إدارة المؤسسة
-              </div>
-            </div>
-          </button>
-
-          {isUserMenuOpen && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 8px)',
-                left: 0,
-                width: '230px',
-                backgroundColor: 'var(--color-bg-surface)',
-                border: '1px solid var(--color-border)',
-                borderRadius: 'var(--radius-lg)',
-                boxShadow: 'var(--shadow-lg)',
-                padding: 'var(--space-2)',
-                zIndex: 100,
-                animation: 'fadeIn 120ms ease forwards',
-              }}
-            >
-              <div
-                style={{
-                  padding: 'var(--space-1-5) var(--space-2-5)',
-                  fontSize: '0.8125rem',
-                  fontWeight: 700,
-                  color: 'var(--color-text-primary)',
-                }}
-              >
-                {currentSchool.name}
-              </div>
-              <div
-                style={{
-                  padding: '0 var(--space-2-5) var(--space-2) var(--space-2-5)',
-                  fontSize: '0.75rem',
-                  color: 'var(--color-text-muted)',
-                  borderBottom: '1px solid var(--color-border)',
-                }}
-              >
-                المستخدم: <code>{currentSchool.username}</code>
-              </div>
-
-              <button
-                onClick={() => {
-                  logout();
-                  setIsUserMenuOpen(false);
-                }}
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 'var(--space-2)',
-                  padding: 'var(--space-2) var(--space-2-5)',
-                  marginTop: 'var(--space-1)',
-                  borderRadius: 'var(--radius-md)',
-                  fontSize: '0.8125rem',
-                  color: 'var(--color-danger)',
-                  cursor: 'pointer',
-                  minHeight: 'var(--size-touch-min)',
-                  backgroundColor: 'transparent',
-                  textAlign: 'right',
-                }}
-              >
-                <LogOut size={16} />
-                <span>تسجيل الخروج من المدرسة</span>
-              </button>
-            </div>
-          )}
+            {schoolInitial}
+          </div>
+          <div className="user-info-text" style={{ textAlign: 'right', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Building size={14} color="var(--color-primary)" style={{ flexShrink: 0 }} />
+            <span className="school-name-text" style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+              {currentSchool.name}
+            </span>
+          </div>
         </div>
       </div>
     </header>

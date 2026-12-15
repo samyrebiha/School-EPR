@@ -5,14 +5,13 @@ import {
   Calendar,
   Building2,
   CheckCircle2,
-  CreditCard,
   Settings,
   BookOpen,
   School,
+  ChevronRight,
+  ChevronLeft,
 } from 'lucide-react';
 import { useSchool } from '../../contexts/SchoolContext';
-import { useAuth } from '../../contexts/AuthContext';
-import { LogOut, ShieldAlert, UserCheck, ChevronRight, ChevronLeft } from 'lucide-react';
 
 export interface SidebarProps {
   activePage: string;
@@ -43,31 +42,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
 }) => {
   const { currentSchool } = useSchool();
-  const { isReceptionMode, isAdminMode, switchToReception } = useAuth();
 
-  const allNavGroups: NavGroup[] = [
+  const navGroups: NavGroup[] = [
     {
       groupLabel: '',
       items: [
         {
           id: 'dashboard',
-          label: isReceptionMode ? 'الرئيسية (الاستقبال)' : 'الرئيسية (الإدارة)',
+          label: 'الرئيسية',
           icon: <LayoutDashboard size={18} />,
         },
       ],
     },
     {
-      groupLabel: 'الإدارة والتعليم',
+      groupLabel: 'الأفواج والحضور',
       items: [
+        {
+          id: 'attendance',
+          label: 'الحضور والغياب',
+          icon: <CheckCircle2 size={18} />,
+        },
+        {
+          id: 'courses',
+          label: 'الأفواج والدورات',
+          icon: <BookOpen size={18} />,
+        },
         {
           id: 'teachers',
           label: 'الأساتذة',
           icon: <Users size={18} />,
-        },
-        {
-          id: 'courses',
-          label: 'الدورات والأفواج الجماعية',
-          icon: <BookOpen size={18} />,
         },
         {
           id: 'schedule',
@@ -76,22 +79,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'rooms',
-          label: 'القاعات والمخابر',
+          label: 'القاعات',
           icon: <Building2 size={18} />,
-        },
-        {
-          id: 'attendance',
-          label: 'الحضور والغياب',
-          icon: <CheckCircle2 size={18} />,
-        },
-        {
-          id: 'cards_directory',
-          label: 'دليل بطاقات التلاميذ',
-          icon: <CreditCard size={18} />,
         },
       ],
     },
-    // Settings accessible to both Admin and Reception
     {
       groupLabel: '',
       items: [
@@ -103,8 +95,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ],
     },
   ];
-
-  const navGroups = allNavGroups.filter((g) => g.items.length > 0);
 
   return (
     <>
@@ -124,7 +114,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="brand-logo"
             onClick={isCollapsed ? onToggleCollapse : undefined}
             style={{ cursor: isCollapsed ? 'pointer' : 'default' }}
-            title={isCollapsed ? 'انقر لتوسيع القائمة' : currentSchool.name}
+            title={isCollapsed ? 'توسيع القائمة' : currentSchool.name}
           >
             <School size={20} />
           </div>
@@ -132,32 +122,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {!isCollapsed && (
             <div className="brand-text">
               <h2>{currentSchool.name}</h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
-                <span
-                  style={{
-                    fontSize: '0.7rem',
-                    fontWeight: 600,
-                    padding: '1px 7px',
-                    borderRadius: '12px',
-                    backgroundColor: isReceptionMode ? 'var(--color-bg-surface-secondary)' : '#dbeafe',
-                    color: isReceptionMode ? 'var(--color-text-secondary)' : '#1e40af',
-                    border: isReceptionMode ? '1px solid var(--color-border)' : '1px solid #bfdbfe',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                  }}
-                >
-                  {isReceptionMode ? (
-                    <>
-                      <UserCheck size={11} /> مكتب الاستقبال
-                    </>
-                  ) : (
-                    <>
-                      <ShieldAlert size={11} /> لوحة الإدارة
-                    </>
-                  )}
-                </span>
-              </div>
+              <span style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)', fontWeight: 500 }}>
+                نظام الحضور
+              </span>
             </div>
           )}
 
@@ -167,8 +134,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onToggleCollapse}
               className="sidebar-collapse-btn"
-              title={isCollapsed ? 'توسيع القائمة الجانبية (Ctrl+B)' : 'طي القائمة الجانبية (Ctrl+B)'}
-              aria-label={isCollapsed ? 'توسيع القائمة الجانبية' : 'طي القائمة الجانبية'}
+              title={isCollapsed ? 'توسيع القائمة (Ctrl+B)' : 'طي القائمة (Ctrl+B)'}
+              aria-label={isCollapsed ? 'توسيع القائمة' : 'طي القائمة'}
             >
               {isCollapsed ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
             </button>
@@ -202,49 +169,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           ))}
         </nav>
-
-        {/* Footer */}
-        <div
-          style={{
-            padding: isCollapsed ? 'var(--space-2) var(--space-1)' : 'var(--space-3) var(--space-4)',
-            borderTop: '1px solid var(--color-border)',
-            fontSize: '0.75rem',
-            color: 'var(--color-text-muted)',
-            textAlign: 'center',
-          }}
-        >
-          {isAdminMode ? (
-            <button
-              onClick={() => {
-                switchToReception();
-                onNavigate('dashboard');
-              }}
-              title="العودة لوضع الاستقبال"
-              style={{
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                padding: isCollapsed ? '8px 0' : '8px 12px',
-                backgroundColor: '#eff6ff',
-                border: '1px solid #bfdbfe',
-                borderRadius: 'var(--radius-md)',
-                color: '#1e40af',
-                fontSize: '0.78rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                transition: 'all var(--transition-fast)',
-              }}
-            >
-              <LogOut size={14} /> {!isCollapsed && 'العودة لوضع الاستقبال'}
-            </button>
-          ) : (
-            <div>{!isCollapsed ? 'منصة إدارة المدارس والمراكز' : 'EPR'}</div>
-          )}
-        </div>
       </aside>
     </>
   );
 };
-

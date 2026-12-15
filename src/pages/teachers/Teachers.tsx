@@ -300,8 +300,7 @@ export const Teachers: React.FC<TeachersProps> = ({
   return (
     <div>
       <PageHeader
-        title="إدارة الأساتذة"
-        description="تسجيل الأساتذة المؤطرين، المواد المدرسة، وتحديد خيار احتساب المستحقات (بالتلميذ أو بالدورة)"
+        title="الأساتذة"
         actions={
           <Button
             variant="primary"
@@ -328,9 +327,8 @@ export const Teachers: React.FC<TeachersProps> = ({
           setIsAddModalOpen(false);
           if (onCloseAddModalInitially) onCloseAddModalInitially();
         }}
-        title="إضافة أستاذ جديد وتحديد طريقة المستحقات"
-        description="تسجيل بيانات الأستاذ واختيار طريقة احتساب الأتعاب المناسبة"
-        maxWidth="540px"
+        title="إضافة أستاذ جديد"
+        maxWidth="520px"
       >
         <form onSubmit={handleAddTeacher} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
           <Input
@@ -344,7 +342,7 @@ export const Teachers: React.FC<TeachersProps> = ({
 
           <div className="grid grid-cols-2 md:grid-cols-1 gap-4">
             <Input
-              label="رقم الهاتف (الجزائر)"
+              label="رقم الهاتف"
               placeholder="0550 11 22 33"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
@@ -360,69 +358,59 @@ export const Teachers: React.FC<TeachersProps> = ({
           </div>
 
           <Input
-            label="المادة المدرسة (نص حر)"
+            label="المادة المدرسة"
             placeholder="مثال: الرياضيات، الفلسفة..."
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
             required
           />
 
-          {/* Compensation Model Box */}
-          <div
+          {/* Optional Compensation Settings (collapsed by default) */}
+          <details
             style={{
-              padding: 'var(--space-3-5)',
+              padding: 'var(--space-3)',
               backgroundColor: 'var(--color-bg-surface-secondary)',
               border: '1px solid var(--color-border)',
               borderRadius: 'var(--radius-md)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 'var(--space-3)',
             }}
           >
-            <Select
-              label="طريقة احتساب مستحقات وأتعاب الأستاذ"
-              value={compensationType}
-              onChange={(e) => setCompensationType(e.target.value as TeacherCompensationType)}
-              options={[
-                { value: 'percentage_per_student', label: '1. نسبة مئوية (%) من اشتراك كل تلميذ مسجل' },
-                { value: 'fixed_per_student', label: '2. مبلغ مقطوع (دج) من كل تلميذ مسجل' },
-              ]}
-            />
+            <summary style={{ cursor: 'pointer', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+              إعدادات الأتعاب (اختياري)
+            </summary>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', marginTop: 'var(--space-3)' }}>
+              <Select
+                label="طريقة احتساب مستحقات الأستاذ"
+                value={compensationType}
+                onChange={(e) => setCompensationType(e.target.value as TeacherCompensationType)}
+                options={[
+                  { value: 'percentage_per_student', label: 'نسبة مئوية (%) من اشتراك كل تلميذ' },
+                  { value: 'fixed_per_student', label: 'مبلغ مقطوع (دج) من كل تلميذ' },
+                ]}
+              />
 
-            {compensationType === 'percentage_per_student' && (
-              <div>
+              {compensationType === 'percentage_per_student' && (
                 <Input
-                  label="نسبة الأستاذ في كل تلميذ مسجل (%)"
+                  label="نسبة الأستاذ (%)"
                   placeholder="60"
                   type="number"
                   value={commissionPercentage}
                   onChange={(e) => setCommissionPercentage(e.target.value)}
                   prefixIcon={<Percent size={15} />}
-                  required
                 />
-                <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 'var(--space-1)' }}>
-                  يتم ضرب نسبة الأستاذ في سعر اشتراك الدورة لكل تلميذ مسجل (مثال: إذا كانت الدورة بـ 1,500 دج والنسبة 60%، يأخذ الأستاذ 900 دج والمدرسة 600 دج).
-                </div>
-              </div>
-            )}
+              )}
 
-            {compensationType === 'fixed_per_student' && (
-              <div>
+              {compensationType === 'fixed_per_student' && (
                 <Input
-                  label="مستحق الأستاذ المقطوع عن كل تلميذ (دج DZD)"
+                  label="مستحق الأستاذ المقطوع عن كل تلميذ (دج)"
                   placeholder="1000"
                   type="number"
                   value={fixedCourseRate}
                   onChange={(e) => setFixedCourseRate(e.target.value)}
                   prefixIcon={<Coins size={15} />}
-                  required
                 />
-                <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: 'var(--space-1)' }}>
-                  مبلغ مقطوع للأستاذ عن كل تلميذ (مثال: الدورة بـ 1500 دج الأستاذ يأخذ 1000 دج والمدرسة 500 دج).
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          </details>
 
           <div style={{ display: 'flex', justifyContent: 'flex-start', gap: 'var(--space-2)', marginTop: 'var(--space-2)', flexWrap: 'wrap' }}>
             <Button type="submit" variant="primary">

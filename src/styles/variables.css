@@ -153,3 +153,60 @@
   --bp-xl: 1280px;
   --bp-2xl: 1440px;
 }
+
+/* ==========================================================================
+   MONOCHROME DARK MODE (Pure Black & White Only)
+   ========================================================================== */
+[data-theme="dark"] {
+  --color-primary: #FFFFFF;
+  --color-primary-hover: #E5E5E5;
+  --color-primary-light: #1A1A1A;
+  --color-primary-focus: rgba(255, 255, 255, 0.2);
+
+  /* Pure Black & Dark Neutral Surfaces */
+  --color-bg-app: #000000;
+  --color-bg-surface: #0A0A0A;
+  --color-bg-surface-secondary: #141414;
+  --color-bg-hover: #1A1A1A;
+  --color-bg-active: #222222;
+
+  /* Crisp White & Grayscale Text */
+  --color-text-primary: #FFFFFF;
+  --color-text-secondary: #D4D4D4;
+  --color-text-muted: #A3A3A3;
+  --color-text-disabled: #525252;
+  --color-text-inverse: #000000;
+
+  /* Monochrome Borders */
+  --color-border: #262626;
+  --color-border-strong: #3A3A3A;
+  --color-border-hover: #525252;
+  --color-border-focus: #FFFFFF;
+
+  /* Monochrome Semantic Tokens */
+  --color-success: #FFFFFF;
+  --color-success-bg: #171717;
+  --color-success-light: #171717;
+  --color-success-border: #404040;
+
+  --color-warning: #E5E5E5;
+  --color-warning-bg: #171717;
+  --color-warning-light: #171717;
+  --color-warning-border: #404040;
+
+  --color-danger: #FFFFFF;
+  --color-danger-bg: #1A1A1A;
+  --color-danger-light: #1A1A1A;
+  --color-danger-border: #525252;
+
+  --color-info: #E5E5E5;
+  --color-info-bg: #141414;
+  --color-info-light: #141414;
+  --color-info-border: #3A3A3A;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.7);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.8);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.9);
+  --shadow-xl: 0 20px 50px rgba(0, 0, 0, 0.95);
+}

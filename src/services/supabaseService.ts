@@ -344,7 +344,7 @@ export const supabaseService = {
                     if (date && seenRenewDates.has(date)) continue;
                     if (date) seenRenewDates.add(date);
                     mergedLogs.push(log);
-                  } else if (st === 'present' || st === 'absent_counted' || st === 'single_session') {
+                  } else if (st === 'present' || st === 'late' || st === 'absent_counted' || st === 'single_session') {
                     if (date && seenSessionDates.has(date)) continue;
                     if (date) seenSessionDates.add(date);
                     mergedLogs.push(log);
@@ -371,7 +371,7 @@ export const supabaseService = {
                     activeCycleSessions = mergedLogs.filter((l) => {
                       if (!l) return false;
                       const st = l.status || l.type;
-                      const isSession = st === 'present' || st === 'absent_counted' || st === 'single_session';
+                      const isSession = st === 'present' || st === 'late' || st === 'absent_counted' || st === 'single_session';
                       if (!isSession) return false;
                       const logDate = l.date || '';
                       if (logDate > renewDate) return true;

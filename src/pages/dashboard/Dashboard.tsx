@@ -8,7 +8,6 @@ import {
   Users,
   Settings,
   CheckCircle2,
-  CreditCard,
   Building2,
   Calendar,
 } from 'lucide-react';
@@ -52,14 +51,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       (c.enrolledList || []).forEach((std) => {
         (std.attendanceLogs || []).forEach((log) => {
           if (log && log.date === todayStr) {
-            if (log.status === 'present' || log.type === 'present' || log.status === 'single_session') {
+            const st = log.status || log.type;
+            if (st === 'present' || st === 'late' || st === 'single_session') {
               attendedTodayCount++;
               recentActivity.push({
                 id: log.id || `${std.id}-${log.time}`,
                 studentName: std.fullName || 'تلميذ',
                 courseTitle: c.title || 'فوج دراسي',
                 time: log.time || '',
-                status: 'حاضر',
+                status: st === 'late' ? 'متأخر' : 'حاضر',
               });
             }
           }
@@ -80,8 +80,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     <div>
       {/* Header */}
       <PageHeader
-        title={`منظومة الحضور والغياب — ${currentSchool.name}`}
-        description="إدارة الأفواج الدراسية، تسجيل الحضور عبر الماسح الذكي، ومتابعة انضباط التلاميذ الميداني"
+        title={`الرئيسية — ${currentSchool.name}`}
+        description="متابعة الحضور والأفواج لليوم"
         actions={
           <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
             <Button
@@ -89,14 +89,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               rightIcon={<CheckCircle2 size={16} />}
               onClick={() => onNavigate('attendance')}
             >
-              تسجيل الحضور (الماسح الذكي)
+              الحضور والغياب
             </Button>
             <Button
               variant="secondary"
               rightIcon={<PlusCircle size={16} />}
               onClick={() => onNavigate('courses')}
             >
-              إنشاء فوج أو دورة
+              إضافة فوج
             </Button>
             <Button
               variant="outline"
@@ -115,30 +115,26 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         style={{ marginBottom: 'var(--space-6)' }}
       >
         <StatCard
-          title="إجمالي التلاميذ في الأفواج"
+          title="إجمالي التلاميذ"
           value={totalEnrolledStudents}
-          subtitle="تلاميذ مسجلون حالياً"
           icon={<GraduationCap size={20} />}
         />
 
         <StatCard
-          title="حضور اليوم المسجل"
+          title="حضور اليوم"
           value={`${todayAttendanceStats.attendedTodayCount} تلميذ`}
-          subtitle="سُجّل حضورهم اليوم"
           icon={<CheckCircle2 size={20} color="var(--color-success)" />}
         />
 
         <StatCard
-          title="الأفواج التدريسية النشطة"
+          title="الأفواج النشطة"
           value={`${totalActiveCourses} أفواج`}
-          subtitle="أفواج تدريس نشطة"
           icon={<BookOpen size={20} color="var(--color-primary)" />}
         />
 
         <StatCard
-          title="الأساتذة والمؤطرون"
+          title="الأساتذة"
           value={`${teachers.length} أستاذ`}
-          subtitle="طاقم التدريس المعتمد"
           icon={<Users size={20} color="var(--color-info)" />}
         />
       </div>
@@ -226,7 +222,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
 
         {/* Quick Actions Widget */}
-        <Card title="إجراءات سريعة وميدانية">
+        <Card title="إجراءات سريعة">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
             <Button
               variant="primary"
@@ -234,15 +230,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               rightIcon={<CheckCircle2 size={16} />}
               onClick={() => onNavigate('attendance')}
             >
-              تسجيل الحضور بالماسح الذكي
-            </Button>
-            <Button
-              variant="secondary"
-              className="w-full justify-start"
-              rightIcon={<CreditCard size={16} color="var(--color-primary)" />}
-              onClick={() => onNavigate('cards_directory')}
-            >
-              دليل بطاقات التلاميذ والباركود
+              الحضور والغياب
             </Button>
             <Button
               variant="secondary"
@@ -250,7 +238,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               rightIcon={<BookOpen size={16} color="var(--color-warning)" />}
               onClick={() => onNavigate('courses')}
             >
-              إدارة الأفواج والدورات
+              الأفواج والدورات
             </Button>
             <Button
               variant="secondary"
@@ -258,7 +246,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               rightIcon={<Calendar size={16} color="var(--color-info)" />}
               onClick={() => onNavigate('schedule')}
             >
-              جدول الحصص والتوقيت
+              الجدول والتوقيت
             </Button>
             <Button
               variant="secondary"
@@ -266,7 +254,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               rightIcon={<Building2 size={16} color="var(--color-text-secondary)" />}
               onClick={() => onNavigate('rooms')}
             >
-              القاعات والمخابر
+              القاعات
             </Button>
           </div>
         </Card>
@@ -277,13 +265,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         title="أحدث تسجيلات الحضور اليوم"
         action={
           <Button variant="ghost" size="sm" onClick={() => onNavigate('attendance')}>
-            شاشة الحضور الكاملة
+            عرض الكل
           </Button>
         }
       >
         {todayAttendanceStats.recentActivity.length === 0 ? (
           <div style={{ padding: 'var(--space-6)', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.875rem' }}>
-            لم يتم تسجيل أي حضور لليوم حتى الآن. ابدأ بمسح بطاقات التلاميذ أو تسجيل الحضور اليدوي.
+            لم يتم تسجيل أي حضور لليوم حتى الآن.
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2-5)' }}>

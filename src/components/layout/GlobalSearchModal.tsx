@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, User, BookOpen, CreditCard, ArrowLeft, X } from 'lucide-react';
+import { Search, User, BookOpen, GraduationCap, ArrowLeft, X } from 'lucide-react';
 import { useData } from '../../contexts/DataContext';
 
 export interface GlobalSearchModalProps {
@@ -13,7 +13,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   onClose,
   onNavigate,
 }) => {
-  const { teachers, courses, transactions } = useData();
+  const { teachers, courses, totalEnrolledStudents } = useData();
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -29,6 +29,28 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
   const q = query.trim().toLowerCase();
 
+  const matchedStudents = q
+    ? courses
+        .flatMap((c) =>
+          (c.enrolledList || [])
+            .filter(
+              (s) =>
+                s.fullName.toLowerCase().includes(q) ||
+                (s.phone && s.phone.includes(q))
+            )
+            .map((s) => ({
+              id: `${c.id}-${s.id}`,
+              fullName: s.fullName,
+              phone: s.phone,
+              courseTitle: c.title,
+              attended: s.attendedSessions || 0,
+              total: s.totalSessions || 4,
+              debt: s.isExempt ? 0 : s.totalDebt || 0,
+            }))
+        )
+        .slice(0, 10)
+    : [];
+
   const matchedTeachers = q
     ? teachers.filter((t) => t.fullName.toLowerCase().includes(q) || t.subject.toLowerCase().includes(q))
     : [];
@@ -38,6 +60,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     : [];
 
   const hasResults =
+    matchedStudents.length > 0 ||
     matchedTeachers.length > 0 ||
     matchedCourses.length > 0;
 
@@ -65,7 +88,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           <input
             ref={inputRef}
             type="text"
-            placeholder="ابحث عن أستاذ، دورة، فوج، إيصال دفع..."
+            placeholder="ابحث عن تلميذ، أستاذ، أو فوج..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             style={{
@@ -113,10 +136,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         </div>
 
         {/* Results Area */}
-        <div style={{ maxHeight: '380px', overflowY: 'auto', padding: 'var(--space-3) var(--space-4)' }}>
+        <div style={{ maxHeight: '400px', overflowY: 'auto', padding: 'var(--space-3) var(--space-4)' }}>
           {!query ? (
             <div style={{ padding: 'var(--space-6) var(--space-4)', textAlign: 'center', color: 'var(--color-text-muted)' }}>
-              <p style={{ fontSize: '0.875rem' }}>ابدأ بالكتابة للبحث في كامل المنصة...</p>
+              <p style={{ fontSize: '0.875rem' }}>ابدأ بالكتابة للبحث عن تلميذ أو أستاذ أو فوج...</p>
               <div
                 style={{
                   display: 'flex',
@@ -127,17 +150,59 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   flexWrap: 'wrap',
                 }}
               >
+                <span>التلاميذ ({totalEnrolledStudents})</span>
                 <span>الأساتذة ({teachers.length})</span>
-                <span>الدورات والأفواج ({courses.length})</span>
-                <span>المدفوعات ({transactions.length})</span>
+                <span>الأفواج ({courses.length})</span>
               </div>
             </div>
           ) : !hasResults ? (
             <div style={{ padding: 'var(--space-6) var(--space-4)', textAlign: 'center', color: 'var(--color-text-muted)' }}>
-              لم يتم العثور على أي نتائج مطابقة لـ &quot;{query}&quot;
+              لم يتم العثور على نتائج مطابقة لـ &quot;{query}&quot;
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+              {/* Students */}
+              {matchedStudents.length > 0 && (
+                <div>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
+                    التلاميذ ({matchedStudents.length})
+                  </div>
+                  {matchedStudents.map((s) => (
+                    <div
+                      key={s.id}
+                      onClick={() => {
+                        onNavigate('attendance');
+                        onClose();
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: 'var(--space-2) var(--space-3)',
+                        borderRadius: 'var(--radius-md)',
+                        cursor: 'pointer',
+                        minHeight: '40px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2-5)', flexWrap: 'wrap' }}>
+                        <GraduationCap size={16} color="var(--color-primary)" />
+                        <span style={{ fontSize: '0.875rem', fontWeight: 600 }}>{s.fullName}</span>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>• {s.courseTitle}</span>
+                        <span style={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)', fontFamily: 'monospace' }}>
+                          ({s.attended}/{s.total})
+                        </span>
+                        {s.debt > 0 && (
+                          <span style={{ fontSize: '0.7rem', color: '#dc2626', fontWeight: 700 }}>
+                            دين: {s.debt.toLocaleString('fr-DZ')} دج
+                          </span>
+                        )}
+                      </div>
+                      <ArrowLeft size={14} color="var(--color-text-muted)" />
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {/* Teachers */}
               {matchedTeachers.length > 0 && (
                 <div>
@@ -176,13 +241,13 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               {matchedCourses.length > 0 && (
                 <div>
                   <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-muted)', marginBottom: 'var(--space-2)' }}>
-                    الدورات والأفواج ({matchedCourses.length})
+                    الأفواج والدورات ({matchedCourses.length})
                   </div>
                   {matchedCourses.map((c) => (
                     <div
                       key={c.id}
                       onClick={() => {
-                        onNavigate('courses');
+                        onNavigate('attendance');
                         onClose();
                       }}
                       style={{
@@ -211,4 +276,3 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     </div>
   );
 };
-

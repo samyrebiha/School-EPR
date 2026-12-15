@@ -67,7 +67,7 @@ export interface DataContextType {
   incrementStudentSession: (
     courseId: string,
     studentId: string,
-    options?: { method?: 'rfid' | 'manual' | 'barcode'; notes?: string; force?: boolean }
+    options?: { method?: 'rfid' | 'manual' | 'barcode'; notes?: string; force?: boolean; status?: 'present' | 'late' }
   ) => {
     studentName: string;
     attended: number;
@@ -78,6 +78,28 @@ export interface DataContextType {
     blockReason?: 'already_attended_today' | 'cooldown_2h' | 'debt_second_session' | 'sessions_exceeded';
     errorMessage?: string;
     errorTitle?: string;
+  };
+  setStudentTodayAttendanceStatus: (
+    courseId: string,
+    studentId: string,
+    newStatus: 'present' | 'late' | 'absent_counted' | 'absent_uncounted'
+  ) => {
+    studentName: string;
+    attended: number;
+    total: number;
+    isExceeded: boolean;
+    status: 'present' | 'late' | 'absent_counted' | 'absent_uncounted';
+    switched?: boolean;
+    alreadySame?: boolean;
+    blocked?: boolean;
+    blockReason?: 'already_attended_today' | 'cooldown_2h' | 'debt_second_session' | 'sessions_exceeded';
+    errorMessage?: string;
+    errorTitle?: string;
+  };
+  cancelTodayCourseSession: (courseId: string) => {
+    cancelledCount: number;
+    courseTitle: string;
+    studentNames: string[];
   };
   recordStudentAbsence: (
     courseId: string,
@@ -517,11 +539,14 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
         if (remoteSchools && remoteSchools.length > 0) {
           setSchools(remoteSchools);
-          // If current school is dummy default or not in remote, switch to first real school
-          if (currentSchoolId === 'school-default' || !remoteSchools.some((s) => s.id === currentSchoolId)) {
-            const firstSchoolId = remoteSchools[0].id;
-            setCurrentSchoolIdState(firstSchoolId);
-            storage.setCurrentSchoolId(firstSchoolId);
+          // Always lock onto Al-Noor School
+          const alNoorSchool =
+            remoteSchools.find((s) => s.id === 'school-1788371708568') ||
+            remoteSchools.find((s) => s.name?.includes('النور')) ||
+            remoteSchools[0];
+          if (alNoorSchool && currentSchoolId !== alNoorSchool.id) {
+            setCurrentSchoolIdState(alNoorSchool.id);
+            storage.setCurrentSchoolId(alNoorSchool.id);
           }
         }
         if (remoteClassrooms && remoteClassrooms.length > 0) setClassrooms(remoteClassrooms);
@@ -1747,7 +1772,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const incrementStudentSession = (
     courseId: string,
     studentId: string,
-    options?: { method?: 'rfid' | 'manual' | 'barcode'; notes?: string; force?: boolean }
+    options?: { method?: 'rfid' | 'manual' | 'barcode'; notes?: string; force?: boolean; status?: 'present' | 'late' }
   ) => {
     markLocalWrite();
     let studentName = '';
@@ -1755,6 +1780,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     let total = 5;
     let createdLog: SessionAttendanceLog | undefined;
     let courseToSync: Course | null = null;
+    const targetStatus: 'present' | 'late' = options?.status === 'late' ? 'late' : 'present';
 
     // Pre-check attendance validation (Debt rule & 2-hour cooldown & Same-day duplicate guard)
     const todayStr = new Date().toISOString().split('T')[0];
@@ -1764,7 +1790,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (existingStudent) {
       // 🛡️ Ironclad Same-day Duplicate Guard (Applies to both RFID cards AND Manual clicks)
       const existingTodayLog = (existingStudent.attendanceLogs || []).find(
-        (l) => l && l.date === todayStr && (l.status === 'present' || l.type === 'present' || l.status === 'single_session')
+        (l) =>
+          l &&
+          l.date === todayStr &&
+          (l.status === 'present' || l.type === 'present' || l.status === 'late' || l.type === 'late' || l.status === 'single_session')
       );
       if (existingTodayLog) {
         return {
@@ -1803,7 +1832,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             if (std.id === studentId) {
               // Internal secondary guard: never push duplicate today attendance log
               const hasTodayLog = (std.attendanceLogs || []).some(
-                (l) => l && l.date === todayStr && (l.status === 'present' || l.type === 'present' || l.status === 'single_session')
+                (l) =>
+                  l &&
+                  l.date === todayStr &&
+                  (l.status === 'present' || l.type === 'present' || l.status === 'late' || l.type === 'late' || l.status === 'single_session')
               );
               if (hasTodayLog) return std;
 
@@ -1813,14 +1845,20 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
               const now = new Date();
               const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+              const defaultNotes =
+                targetStatus === 'late'
+                  ? 'تسجيل حضور متأخر (ت)'
+                  : options?.method === 'rfid'
+                  ? 'تسجيل حضور تلقائي عبر البطاقة الذكية (RFID)'
+                  : 'تسجيل حضور يدوي (ح)';
               const newLog: SessionAttendanceLog = {
                 id: `log-${Date.now()}`,
                 sessionNumber: attended,
                 date: now.toISOString().split('T')[0],
                 time: timeStr,
-                status: 'present',
-                type: 'present',
-                notes: options?.notes || (options?.method === 'rfid' ? 'تسجيل حضور تلقائي عبر البطاقة الذكية (RFID)' : 'تسجيل حضور يدوي'),
+                status: targetStatus,
+                type: targetStatus,
+                notes: options?.notes || defaultNotes,
                 method: options?.method || 'manual',
               };
               createdLog = newLog;
@@ -1874,9 +1912,12 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             if (std.id === studentId) {
               const now = new Date();
               const todayStr = now.toISOString().split('T')[0];
-              // 🛡️ Guard: student cannot be marked absent if already recorded present today!
+              // 🛡️ Guard: student cannot be marked absent if already recorded present/late today!
               const alreadyPresentToday = (std.attendanceLogs || []).some(
-                (l) => l && l.date === todayStr && (l.status === 'present' || l.type === 'present' || l.status === 'single_session')
+                (l) =>
+                  l &&
+                  l.date === todayStr &&
+                  (l.status === 'present' || l.type === 'present' || l.status === 'late' || l.type === 'late' || l.status === 'single_session')
               );
               if (alreadyPresentToday) return std;
 
@@ -1923,6 +1964,263 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       total,
       isExceeded: attended > total,
       isCounted,
+    };
+  };
+
+  /**
+   * Unified 4-box attendance/absence handler for today:
+   * ('present' = ح | 'late' = ت | 'absent_counted' = غ | 'absent_uncounted' = ع)
+   * Supports switching today's status cleanly without creating duplicate logs.
+   */
+  const setStudentTodayAttendanceStatus = (
+    courseId: string,
+    studentId: string,
+    newStatus: 'present' | 'late' | 'absent_counted' | 'absent_uncounted'
+  ) => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const existingCourse = courses.find((c) => c.id === courseId);
+    const existingStudent = existingCourse?.enrolledList?.find((s) => s.id === studentId);
+
+    if (!existingStudent) {
+      return {
+        studentName: '',
+        attended: 0,
+        total: 4,
+        isExceeded: false,
+        status: newStatus,
+      };
+    }
+
+    const todaySessionLogs = (existingStudent.attendanceLogs || []).filter((l) => {
+      if (!l || l.date !== todayStr) return false;
+      const st = l.status || l.type;
+      return st === 'present' || st === 'late' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session';
+    });
+
+    // Case 1: No attendance/absence log recorded today yet
+    if (todaySessionLogs.length === 0) {
+      if (newStatus === 'present' || newStatus === 'late') {
+        const res = incrementStudentSession(courseId, studentId, { status: newStatus, method: 'manual' });
+        return {
+          ...res,
+          status: newStatus,
+        };
+      }
+      const isCounted = newStatus === 'absent_counted';
+      const absNote = isCounted ? 'غياب محسوب (غ)' : 'غياب بعذر / معفى (ع)';
+      const res = recordStudentAbsence(courseId, studentId, isCounted, absNote);
+      return {
+        ...res,
+        status: newStatus,
+      };
+    }
+
+    // Case 2: Already has a log today
+    const currentLog = todaySessionLogs[0];
+    const currentStatus = (currentLog.status || currentLog.type) as string;
+
+    if (
+      currentStatus === newStatus ||
+      (currentStatus === 'single_session' && newStatus === 'present')
+    ) {
+      if (newStatus === 'present' || newStatus === 'late') {
+        return {
+          studentName: existingStudent.fullName,
+          attended: existingStudent.attendedSessions || 0,
+          total: existingStudent.totalSessions || 4,
+          isExceeded: false,
+          status: newStatus,
+          blocked: true,
+          blockReason: 'already_attended_today' as const,
+          errorTitle: 'التلميذ مسجل بالفعل اليوم',
+          errorMessage: `التلميذ "${existingStudent.fullName}" مسجل حضوره بالفعل لهذا اليوم الساعة ${currentLog.time || ''}.`,
+        };
+      }
+      return {
+        studentName: existingStudent.fullName,
+        attended: existingStudent.attendedSessions || 0,
+        total: existingStudent.totalSessions || 4,
+        isExceeded: false,
+        status: newStatus,
+        alreadySame: true,
+      };
+    }
+
+    // Case 3: Switching from one status to another today (e.g. غ -> ح, ح -> ت, غ -> ع)
+    const todayQuotaDelta = todaySessionLogs.reduce((acc, l) => {
+      const st = l.status || l.type;
+      return acc + (st === 'present' || st === 'late' || st === 'absent_counted' || st === 'single_session' ? 1 : 0);
+    }, 0);
+    const baseAttended = Math.max(0, (existingStudent.attendedSessions || 0) - todayQuotaDelta);
+    const totalSessions = existingStudent.totalSessions || 4;
+
+    if (newStatus === 'present' || newStatus === 'late') {
+      const totalDebt = existingStudent.totalDebt || 0;
+      const hasDebt = !existingStudent.isExempt && totalDebt > 0;
+      if (!existingStudent.isExempt && totalSessions > 1 && baseAttended >= totalSessions) {
+        return {
+          studentName: existingStudent.fullName,
+          attended: existingStudent.attendedSessions || 0,
+          total: totalSessions,
+          isExceeded: true,
+          status: newStatus,
+          blocked: true,
+          blockReason: 'sessions_exceeded' as const,
+          errorTitle: 'انتهت حصص الاشتراك - تجديد مطلوب',
+          errorMessage: `التلميذ "${existingStudent.fullName}" استهلك كامل حصص اشتراكه (${baseAttended}/${totalSessions}). يجب إعادة الاشتراك قبل تسجيل أي حصة جديدة.`,
+        };
+      }
+      if (hasDebt && baseAttended >= 1) {
+        return {
+          studentName: existingStudent.fullName,
+          attended: existingStudent.attendedSessions || 0,
+          total: totalSessions,
+          isExceeded: false,
+          status: newStatus,
+          blocked: true,
+          blockReason: 'debt_second_session' as const,
+          errorTitle: 'ممنوع التسجيل - مستحقات مالية غير مسددة',
+          errorMessage: `لا يمكن تسجيل التلميذ "${existingStudent.fullName}" لوجود دين غير مسدد بذمته (${totalDebt.toLocaleString('fr-DZ')} دج). يُسمح بدراسة حصة واحدة فقط بالدين!`,
+        };
+      }
+    }
+
+    markLocalWrite();
+    let newAttended = baseAttended;
+    let courseToSync: Course | null = null;
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const shortTime = now.toTimeString().split(' ')[0].substring(0, 5);
+
+    const statusNotesMap: Record<'present' | 'late' | 'absent_counted' | 'absent_uncounted', string> = {
+      present: 'تسجيل حضور يدوي (ح)',
+      late: 'تسجيل حضور متأخر (ت)',
+      absent_counted: 'غياب محسوب (غ)',
+      absent_uncounted: 'غياب بعذر / معفى (ع)',
+    };
+
+    const consumesQuota = newStatus === 'present' || newStatus === 'late' || newStatus === 'absent_counted';
+
+    setCourses((prev) =>
+      prev.map((c) => {
+        if (c.id !== courseId) return c;
+        const updatedList = (c.enrolledList || []).map((std) => {
+          if (std.id !== studentId) return std;
+
+          const remainingLogs = (std.attendanceLogs || []).filter((l) => {
+            if (!l || l.date !== todayStr) return true;
+            const st = l.status || l.type;
+            return !(st === 'present' || st === 'late' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session');
+          });
+
+          newAttended = consumesQuota ? baseAttended + 1 : baseAttended;
+
+          const replacementLog: SessionAttendanceLog = {
+            id: `log-${Date.now()}`,
+            sessionNumber: consumesQuota ? newAttended : baseAttended,
+            date: todayStr,
+            time: newStatus === 'present' || newStatus === 'late' ? timeStr : shortTime,
+            status: newStatus,
+            type: newStatus,
+            notes: statusNotesMap[newStatus],
+            method: 'manual',
+          };
+
+          return {
+            ...std,
+            attendedSessions: newAttended,
+            attendanceLogs: [replacementLog, ...remainingLogs],
+          };
+        });
+        const updatedCourse: Course = { ...c, schoolId: c.schoolId || currentSchool.id, enrolledList: updatedList };
+        courseToSync = updatedCourse;
+        return updatedCourse;
+      })
+    );
+
+    if (courseToSync) {
+      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id, { skipMerge: true });
+    }
+
+    return {
+      studentName: existingStudent.fullName,
+      attended: newAttended,
+      total: totalSessions,
+      isExceeded: newAttended > totalSessions,
+      status: newStatus,
+      switched: true,
+    };
+  };
+
+  /**
+   * Cancels today's session for a specific course (e.g. Teacher Absent).
+   * Removes ONLY today's attendance/absence logs for students in this group ONLY,
+   * and restores their attendedSessions quota.
+   */
+  const cancelTodayCourseSession = (courseId: string) => {
+    markLocalWrite();
+    const todayStr = new Date().toISOString().split('T')[0];
+    let cancelledCount = 0;
+    let courseTitle = '';
+    const studentNames: string[] = [];
+    let courseToSync: Course | null = null;
+
+    setCourses((prev) =>
+      prev.map((c) => {
+        if (c.id !== courseId) return c;
+        courseTitle = c.title;
+
+        const updatedList = (c.enrolledList || []).map((std) => {
+          const logs = std.attendanceLogs || [];
+          const todaySessionLogs = logs.filter((l) => {
+            if (!l || l.date !== todayStr) return false;
+            const st = l.status || l.type;
+            return st === 'present' || st === 'late' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session';
+          });
+
+          if (todaySessionLogs.length === 0) return std;
+
+          cancelledCount++;
+          studentNames.push(std.fullName);
+
+          const quotaToRestore = todaySessionLogs.reduce((acc, l) => {
+            const st = l.status || l.type;
+            return acc + (st === 'present' || st === 'late' || st === 'absent_counted' || st === 'single_session' ? 1 : 0);
+          }, 0);
+
+          const remainingLogs = logs.filter((l) => {
+            if (!l || l.date !== todayStr) return true;
+            const st = l.status || l.type;
+            return !(st === 'present' || st === 'late' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session');
+          });
+
+          return {
+            ...std,
+            attendedSessions: Math.max(0, (std.attendedSessions || 0) - quotaToRestore),
+            attendanceLogs: remainingLogs,
+            autoAbsentCancelledDate: todayStr,
+          };
+        });
+
+        const updatedCourse: Course = {
+          ...c,
+          schoolId: c.schoolId || currentSchool.id,
+          enrolledList: updatedList,
+        };
+        courseToSync = updatedCourse;
+        return updatedCourse;
+      })
+    );
+
+    if (courseToSync) {
+      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id, { skipMerge: true });
+      localStorage.removeItem(`auto_marked_absent_${courseId}_${todayStr}`);
+    }
+
+    return {
+      cancelledCount,
+      courseTitle,
+      studentNames,
     };
   };
 
@@ -3092,6 +3390,8 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         updateStudent,
         removeStudentFromCourse,
         incrementStudentSession,
+        setStudentTodayAttendanceStatus,
+        cancelTodayCourseSession,
         recordStudentAbsence,
         recordBatchAbsence,
         revertTodayAutoAbsence,

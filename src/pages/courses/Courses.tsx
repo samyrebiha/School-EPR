@@ -734,8 +734,7 @@ export const Courses: React.FC<CoursesProps> = ({
   return (
     <div>
       <PageHeader
-        title="الدورات والأفواج الجماعية"
-        description="تنظيم وتسيير أفواج التدريس، تسجيل التلاميذ، وتوزيع القاعات والمواقيت"
+        title="الأفواج والدورات"
         actions={
           <Button
             variant="primary"
