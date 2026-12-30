@@ -2767,25 +2767,52 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
       return false;
     });
 
+    const getStudentReportLogs = (std: Student) => {
+      const logs = std.attendanceLogs || [];
+      const latestRenewalIdx = logs.findIndex((l) => l.status === 'renewed' || l.type === 'renewed');
+      const cycleLogs = latestRenewalIdx === -1 ? logs : logs.slice(0, latestRenewalIdx);
+      return startDate || endDate
+        ? logs.filter((l) => {
+            if (!l || !l.date) return false;
+            if (startDate && l.date < startDate) return false;
+            if (endDate && l.date > endDate) return false;
+            return true;
+          })
+        : cycleLogs;
+    };
+
+    const getStudentReportConsumed = (std: Student) => {
+      if (startDate || endDate) {
+        return getStudentReportLogs(std).filter((l) => {
+          const st = l.status || l.type;
+          return st === 'present' || st === 'late' || st === 'absent_counted' || st === 'single_session';
+        }).length;
+      }
+      return std.attendedSessions || 0;
+    };
+
     const totalStudents = enrolled.length;
     const attendedCount = enrolled.filter(isStudentAttendedToday).length;
     const absentCount = enrolled.filter(isStudentAbsentToday).length;
     const pendingCount = enrolled.filter(isStudentPendingToday).length;
-    const totalConsumed = enrolled.reduce((acc, s) => acc + (s.attendedSessions || 0), 0);
+
+    const exemptStudents = enrolled.filter(isStudentExempt);
+    const singleSessionStudents = enrolled.filter((s) => !isStudentExempt(s) && isStudentSingleSession(s));
+    const subscribedStudents = enrolled.filter((s) => !isStudentExempt(s) && !isStudentSingleSession(s));
+
+    const subscribedConsumedSessions = subscribedStudents.reduce(
+      (acc, s) => acc + getStudentReportConsumed(s),
+      0
+    );
+    const singleSessionConsumedSessions = singleSessionStudents.reduce(
+      (acc, s) => acc + getStudentReportConsumed(s),
+      0
+    );
+    const totalConsumed = enrolled.reduce((acc, s) => acc + getStudentReportConsumed(s), 0);
 
     const rowsHtml = enrolled
       .map((std, idx) => {
-        const logs = std.attendanceLogs || [];
-        const latestRenewalIdx = logs.findIndex((l) => l.status === 'renewed' || l.type === 'renewed');
-        const cycleLogs = latestRenewalIdx === -1 ? logs : logs.slice(0, latestRenewalIdx);
-        const currentLogs = startDate || endDate
-          ? logs.filter((l) => {
-              if (!l || !l.date) return false;
-              if (startDate && l.date < startDate) return false;
-              if (endDate && l.date > endDate) return false;
-              return true;
-            })
-          : cycleLogs;
+        const currentLogs = getStudentReportLogs(std);
 
         const attended = std.attendedSessions || 0;
         const total = std.totalSessions || activeCourse.totalSessionsDefault || 4;
@@ -2884,6 +2911,13 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
           .info-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; font-size: 11px; }
           .info-item b { color: #0f172a; font-weight: 800; }
           .stats-strip { display: flex; justify-content: space-between; align-items: center; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 6px 12px; margin-bottom: 8px; font-size: 10.5px; font-weight: 700; color: #1e3a8a; }
+          .salary-summary { background: #f8fafc; border: 1.5px solid #0f172a; border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; }
+          .salary-summary-title { font-size: 11.5px; font-weight: 900; color: #0f172a; margin-bottom: 6px; border-bottom: 1px dashed #cbd5e1; padding-bottom: 4px; }
+          .salary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; font-size: 10.5px; }
+          .salary-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 8px; }
+          .salary-card-label { font-size: 9.5px; color: #475569; font-weight: 700; margin-bottom: 2px; }
+          .salary-card-val { font-size: 12.5px; font-weight: 900; color: #0f172a; }
+          .exempt-names-box { margin-top: 6px; padding: 5px 8px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; font-size: 10px; color: #92400e; line-height: 1.5; }
           table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 10.5px; border: 1.5px solid #0f172a; }
           th { background-color: #0f172a; color: #ffffff; padding: 7px 5px; font-weight: 800; text-align: center; font-size: 10.5px; border: 1px solid #334155; }
           td { border: 1px solid #cbd5e1; }
@@ -2925,6 +2959,36 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
           <div>❌ غائبون اليوم: <strong style="color: #b91c1c;">${absentCount}</strong></div>
           <div>⏳ لم يحضروا بعد: <strong style="color: #d97706;">${pendingCount}</strong></div>
           <div>📊 مجموع الحصص المستهلكة: <strong>${totalConsumed} حصة</strong></div>
+        </div>
+
+        <div class="salary-summary">
+          <div class="salary-summary-title">📋 كشف تفاصيل الراتب في آخر الشهر</div>
+          <div class="salary-grid">
+            <div class="salary-card">
+              <div class="salary-card-label">عدد المشتركين</div>
+              <div class="salary-card-val" style="color: #15803d;">${subscribedStudents.length} تلميذ</div>
+            </div>
+            <div class="salary-card">
+              <div class="salary-card-label">عدد المعفيين</div>
+              <div class="salary-card-val" style="color: #b45309;">${exemptStudents.length} تلميذ</div>
+            </div>
+            <div class="salary-card">
+              <div class="salary-card-label">الاشتراك بالحصة (الحصص المستهلكة)</div>
+              <div class="salary-card-val" style="color: #2563eb;">${singleSessionStudents.length} تلميذ (${singleSessionConsumedSessions} حصة)</div>
+            </div>
+            <div class="salary-card">
+              <div class="salary-card-label">حصص المشتركين خلال الشهر (بدون المعفيين)</div>
+              <div class="salary-card-val" style="color: #0f172a;">${subscribedConsumedSessions} حصة</div>
+            </div>
+          </div>
+          <div class="exempt-names-box">
+            <strong>أسماء التلاميذ المعفيين (${exemptStudents.length}):</strong>
+            ${
+              exemptStudents.length > 0
+                ? exemptStudents.map((s) => s.fullName).join(' ، ')
+                : 'لا يوجد تلاميذ معفيون في هذا الفوج.'
+            }
+          </div>
         </div>
 
         <table>
