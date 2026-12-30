@@ -345,8 +345,11 @@ export const supabaseService = {
                     if (date) seenRenewDates.add(date);
                     mergedLogs.push(log);
                   } else if (st === 'present' || st === 'late' || st === 'absent_counted' || st === 'single_session') {
-                    if (date && seenSessionDates.has(date)) continue;
-                    if (date) seenSessionDates.add(date);
+                    // Allow multiple manual attendance logs on the same date (10-min rule); deduplicate RFID/other same-date logs
+                    if (log.method !== 'manual') {
+                      if (date && seenSessionDates.has(date)) continue;
+                      if (date) seenSessionDates.add(date);
+                    }
                     mergedLogs.push(log);
                   } else {
                     mergedLogs.push(log);

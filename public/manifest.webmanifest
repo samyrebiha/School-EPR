@@ -1,0 +1,20 @@
+{
+  "name": "مدرسة النور — نظام الحضور",
+  "short_name": "مدرسة النور",
+  "description": "نظام إدارة الحضور والغياب والأفواج — مدرسة النور",
+  "start_url": "/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#ffffff",
+  "theme_color": "#176B67",
+  "icons": [
+    {
+      "src": "/logo-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
+

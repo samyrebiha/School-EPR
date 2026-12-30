@@ -8,6 +8,7 @@ import {
   Users,
   Settings,
   CheckCircle2,
+  CreditCard,
   Building2,
   Calendar,
 } from 'lucide-react';
@@ -230,7 +231,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               rightIcon={<CheckCircle2 size={16} />}
               onClick={() => onNavigate('attendance')}
             >
-              الحضور والغياب
+              الحضور والغياب (والماسح الذكي)
+            </Button>
+            <Button
+              variant="secondary"
+              className="w-full justify-start"
+              rightIcon={<CreditCard size={16} color="var(--color-primary)" />}
+              onClick={() => onNavigate('cards_directory')}
+            >
+              دليل بطاقات التلاميذ والباركود
             </Button>
             <Button
               variant="secondary"

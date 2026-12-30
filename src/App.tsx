@@ -67,6 +67,8 @@ function AppContent() {
         );
       case 'attendance':
         return <Attendance />;
+      case 'cards_directory':
+        return <Attendance initialViewMode="cards_directory" />;
       case 'settings':
         return <Settings />;
       default:

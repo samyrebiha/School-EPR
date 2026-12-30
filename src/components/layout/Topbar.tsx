@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Search,
   Building,
@@ -9,11 +9,13 @@ import {
   WifiOff,
   Moon,
   Sun,
+  Download,
 } from 'lucide-react';
 import { useSchool } from '../../contexts/SchoolContext';
 import { useData } from '../../contexts/DataContext';
 import { useNetwork } from '../../contexts/NetworkContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useToast } from '../../contexts/ToastContext';
 
 export interface TopbarProps {
   onOpenSearch: () => void;
@@ -41,6 +43,48 @@ export const Topbar: React.FC<TopbarProps> = ({
   } = useData();
   const { isOnline, openOfflineModal } = useNetwork();
   const { isDark, toggleTheme } = useTheme();
+  const { info, success } = useToast();
+
+  // Desktop PWA Install Prompt state
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
+  const [isStandaloneInstalled, setIsStandaloneInstalled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true;
+  });
+
+  useEffect(() => {
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    const handleAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setIsStandaloneInstalled(true);
+      success('تم تثبيت البرنامج على سطح المكتب بنجاح!', 'تم التثبيت');
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, [success]);
+
+  const handleInstallApp = async () => {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        setDeferredInstallPrompt(null);
+      }
+    } else {
+      info(
+        'لتثبيت البرنامج على سطح المكتب: اضغط على أيقونة التثبيت في شريط العنوان أعلى المتصفح، أو من قائمة المتصفح (⋮) اختر "تثبيت التطبيق" / "إنشاء اختصار".',
+        'تثبيت البرنامج على سطح المكتب'
+      );
+    }
+  };
 
   const schoolInitial = currentSchool?.name ? currentSchool.name.trim().slice(0, 1) : 'ن';
 
@@ -227,6 +271,33 @@ export const Topbar: React.FC<TopbarProps> = ({
             </div>
           )}
         </div>
+
+        {/* Desktop PWA Install Button (next to محفوظ) */}
+        {!isStandaloneInstalled && (
+          <button
+            type="button"
+            onClick={handleInstallApp}
+            title="تثبيت البرنامج على سطح المكتب (نسخة ويب آب)"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--space-1-5)',
+              padding: 'var(--space-1-5) var(--space-2-5)',
+              backgroundColor: 'var(--color-primary-light)',
+              border: '1px solid var(--color-primary)',
+              borderRadius: 'var(--radius-md)',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+              color: 'var(--color-primary)',
+              cursor: 'pointer',
+              transition: 'all var(--transition-fast)',
+              minHeight: '34px',
+            }}
+          >
+            <Download size={13} style={{ flexShrink: 0 }} />
+            <span className="sm:hidden">تثبيت</span>
+          </button>
+        )}
 
         {/* Live Refresh Button */}
         <button

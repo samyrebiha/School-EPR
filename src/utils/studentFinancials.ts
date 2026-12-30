@@ -86,6 +86,9 @@ export function reconcileStudentFinancials(
     } else if (currentCyclePaid > 0) {
       // Partial payment in current cycle
       currentDebt = Math.max(0, basePrice - currentCyclePaid);
+    } else if (logs[latestRenewalIdx]?.notes?.includes('ترحيل') || logs[latestRenewalIdx]?.notes?.includes('خالصة')) {
+      // Carried-over remaining paid sessions from previous month (stays خالص with 0 debt)
+      currentDebt = Math.max(0, Number(student.totalDebt) || 0);
     } else {
       // Zero payments in current cycle:
       // Keep the explicitly set debt (e.g. renewal with 0 paid = full price owed)

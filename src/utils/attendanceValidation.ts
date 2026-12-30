@@ -3,7 +3,7 @@ import { formatDZD } from './formatters';
 
 export interface AttendanceValidationResult {
   allowed: boolean;
-  blockReason?: 'already_attended_today' | 'cooldown_2h' | 'debt_second_session' | 'sessions_exceeded';
+  blockReason?: 'already_attended_today' | 'cooldown_2h' | 'cooldown_10m' | 'debt_second_session' | 'sessions_exceeded';
   errorTitle?: string;
   errorMessage?: string;
   warningMessage?: string;
@@ -49,9 +49,13 @@ export function isAttendedLogStatus(l?: SessionAttendanceLog | null): boolean {
 }
 
 /**
- * Checks if the student was registered for attendance within the last 2 hours (120 minutes).
+ * Checks if the student was registered for attendance within the given cooldown window (default 2 hours).
  */
-export function checkAttendance2HourCooldown(student: Student, nowMs: number = Date.now()): {
+export function checkAttendance2HourCooldown(
+  student: Student,
+  nowMs: number = Date.now(),
+  cooldownMs: number = 2 * 60 * 60 * 1000
+): {
   inCooldown: boolean;
   lastTime?: string;
   remainingMinutes: number;
@@ -81,11 +85,11 @@ export function checkAttendance2HourCooldown(student: Student, nowMs: number = D
   }
 
   const diffMs = nowMs - latestTs;
-  const twoHoursMs = 2 * 60 * 60 * 1000; // 7,200,000 ms (2 hours)
+  const totalCooldownMinutes = Math.ceil(cooldownMs / 60000);
 
-  if (diffMs >= 0 && diffMs < twoHoursMs) {
+  if (diffMs >= 0 && diffMs < cooldownMs) {
     const elapsedMinutes = Math.floor(diffMs / 60000);
-    const remainingMinutes = Math.max(1, 120 - elapsedMinutes);
+    const remainingMinutes = Math.max(1, totalCooldownMinutes - elapsedMinutes);
     return {
       inCooldown: true,
       lastTime: latestLog.time || new Date(latestTs).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
@@ -99,32 +103,36 @@ export function checkAttendance2HourCooldown(student: Student, nowMs: number = D
 
 /**
  * Validates whether a student can be marked present/attended:
- * 1. Debt Rule: A student with debt can attend ONLY 1 session. On the 2nd session (attendedSessions >= 1) with debt, attendance is strictly blocked.
- * 2. Cooldown Rule: A student cannot be registered twice within 2 hours of their previous attendance.
+ * 1. RFID mode: Same-day duplicate guard + 2-hour cooldown.
+ * 2. Manual mode: Allows multiple registrations per day after a 10-minute cooldown.
+ * 3. Debt Rule: A student with debt can attend UP TO 2 sessions. On the 3rd session (attendedSessions >= 2) with debt, attendance is strictly blocked.
  */
 export function validateStudentAttendanceRegistration(
   student: Student,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  mode: 'rfid' | 'manual' = 'rfid'
 ): AttendanceValidationResult {
   if (!student) {
     return { allowed: false, errorMessage: 'بيانات التلميذ غير متوفرة' };
   }
 
-  // 1. Strict Same-Day Guard (Applies to both RFID Cards AND Manual Clicks):
-  // A student can NEVER attend more than 1 session on the same day in the same group.
   const todayStr = new Date(nowMs).toISOString().split('T')[0];
   const logs = student.attendanceLogs || [];
-  const existingTodayLog = logs.find((l) => l && l.date === todayStr && isAttendedLogStatus(l));
 
-  if (existingTodayLog) {
-    const timeFormatted = existingTodayLog.time || 'اليوم';
-    return {
-      allowed: false,
-      blockReason: 'already_attended_today',
-      lastAttendanceTime: timeFormatted,
-      errorTitle: 'التلميذ حاضر بالفعل اليوم',
-      errorMessage: `التلميذ "${student.fullName}" مسجل حضوره بالفعل لهذا اليوم الساعة ${timeFormatted}. يُمنع منعاً باتاً تسجيل حضور ثانٍ لنفس التلميذ في نفس اليوم سواء بالبطاقة أو يدوياً!`,
-    };
+  // 1. Strict Same-Day Guard (Applies to RFID/Barcode cards ONLY; manual allows >1 after 10 mins)
+  if (mode !== 'manual') {
+    const existingTodayLog = logs.find((l) => l && l.date === todayStr && isAttendedLogStatus(l));
+
+    if (existingTodayLog) {
+      const timeFormatted = existingTodayLog.time || 'اليوم';
+      return {
+        allowed: false,
+        blockReason: 'already_attended_today',
+        lastAttendanceTime: timeFormatted,
+        errorTitle: 'التلميذ حاضر بالفعل اليوم',
+        errorMessage: `التلميذ "${student.fullName}" مسجل حضوره بالفعل لهذا اليوم الساعة ${timeFormatted}. يُمنع تسجيل حضور ثانٍ بالبطاقة في نفس اليوم!`,
+      };
+    }
   }
 
   const totalDebt = student.totalDebt || 0;
@@ -133,7 +141,8 @@ export function validateStudentAttendanceRegistration(
 
   // 2. Sessions Exceeded Rule: student consumed all subscription sessions → require renewal first.
   const totalSessions = student.totalSessions || 0;
-  if (!student.isExempt && totalSessions > 1 && attendedSessions >= totalSessions) {
+  const isCarriedOverCycle = logs.some((l) => l && (l.status === 'renewed' || l.type === 'renewed') && l.notes?.includes('ترحيل'));
+  if (!student.isExempt && (totalSessions > 1 || isCarriedOverCycle) && attendedSessions >= totalSessions) {
     return {
       allowed: false,
       blockReason: 'sessions_exceeded' as const,
@@ -142,34 +151,45 @@ export function validateStudentAttendanceRegistration(
     };
   }
 
-  // 3. Debt Rule: Can study only ONE session if in debt. If attendedSessions >= 1, second session cannot be recorded.
-  if (hasDebt && attendedSessions >= 1) {
+  // 3. Debt Rule: Can study up to TWO sessions if in debt. On 3rd session (attendedSessions >= 2), blocked.
+  if (hasDebt && attendedSessions >= 2) {
     return {
       allowed: false,
       blockReason: 'debt_second_session',
       debtAmount: totalDebt,
       errorTitle: 'ممنوع التسجيل - مستحقات مالية غير مسددة',
-      errorMessage: `لا يمكن تسجيل التلميذ "${student.fullName}" لوجود دين غير مسدد بذمته (${formatDZD(totalDebt)}). يُسمح بدراسة حصة واحدة فقط بالدين وقد استنفذها، ولا يمكن تسجيل الحصة الثانية إلا بعد تسديد المتأخرات!`,
+      errorMessage: `لا يمكن تسجيل التلميذ "${student.fullName}" لوجود دين غير مسدد بذمته (${formatDZD(totalDebt)}). يُسمح بدراسة حصتين فقط بالدين وقد استنفذهما، ولا يمكن تسجيل الحصة الثالثة إلا بعد تسديد المتأخرات!`,
     };
   }
 
-  // 3. Cooldown Rule: Cannot be registered twice within 2 hours
-  const cooldown = checkAttendance2HourCooldown(student, nowMs);
+  // 4. Cooldown Rule: 10 minutes for manual clicks, 2 hours for RFID cards
+  const cooldownMs = mode === 'manual' ? 10 * 60 * 1000 : 2 * 60 * 60 * 1000;
+  const cooldown = checkAttendance2HourCooldown(student, nowMs, cooldownMs);
   if (cooldown.inCooldown) {
+    if (mode === 'manual') {
+      return {
+        allowed: false,
+        blockReason: 'cooldown_10m',
+        lastAttendanceTime: cooldown.lastTime,
+        remainingMinutes: cooldown.remainingMinutes,
+        errorTitle: 'انتظر 10 دقائق بين كل عملية',
+        errorMessage: `يمكن تسجيل الحضور يدوياً أكثر من مرة، لكن يجب انتظار 10 دقائق من آخر تسجيل (الساعة ${cooldown.lastTime} — متبقي ${cooldown.remainingMinutes} دقيقة).`,
+      };
+    }
     return {
       allowed: false,
       blockReason: 'cooldown_2h',
       lastAttendanceTime: cooldown.lastTime,
       remainingMinutes: cooldown.remainingMinutes,
       errorTitle: 'تكرار التسجيل غير مسموح (قفل الساعتين)',
-      errorMessage: `لا يمكن تسجيل حضور التلميذ "${student.fullName}" مرتين إلا بعد مرور ساعتين من تسجيله أول مرة! سُجّل الحضور سابقاً الساعة ${cooldown.lastTime} (متبقي ${cooldown.remainingMinutes} دقيقة على إتاحة التسجيل مجدداً).`,
+      errorMessage: `لا يمكن تسجيل حضور التلميذ "${student.fullName}" مرتين بالبطاقة إلا بعد مرور ساعتين! سُجّل الحضور سابقاً الساعة ${cooldown.lastTime} (متبقي ${cooldown.remainingMinutes} دقيقة).`,
     };
   }
 
-  // If student has debt but attendedSessions === 0, they are allowed to attend their 1st session with an advisory warning
+  // If student has debt and attendedSessions < 2, allow with advisory warning
   const warningMessage =
-    hasDebt && attendedSessions === 0
-      ? `تنبيه مالي: التلميذ عليه دين غير مسدد (${formatDZD(totalDebt)}). هذه هي الحصة الأولى والوحيدة المسموحة بالدين، ولن يسمح له النظام بتسجيل الحصة الثانية إلا بعد تسديد دينه.`
+    hasDebt && attendedSessions < 2
+      ? `تنبيه مالي: التلميذ عليه دين غير مسدد (${formatDZD(totalDebt)}). هذه الحصة رقم ${attendedSessions + 1} من أصل حصتين مسموحتين بالدين، ولن يسمح له النظام بتسجيل الحصة الثالثة إلا بعد تسديد دينه.`
       : undefined;
 
   return {
@@ -228,3 +248,56 @@ export function calculateAutoMissedSessions(course?: { enrolledList?: Student[] 
   return Math.max(0, currentSession - 1);
 }
 
+
+const AZERTY_AND_ARABIC_DIGIT_MAP: Record<string, string> = {
+  à: '0',
+  '&': '1',
+  é: '2',
+  '"': '3',
+  "'": '4',
+  '(': '5',
+  '-': '6',
+  è: '7',
+  _: '8',
+  ç: '9',
+  '٠': '0',
+  '١': '1',
+  '٢': '2',
+  '٣': '3',
+  '٤': '4',
+  '٥': '5',
+  '٦': '6',
+  '٧': '7',
+  '٨': '8',
+  '٩': '9',
+};
+
+/**
+ * Normalizes RFID / Barcode input to pure ASCII digits (0-9) ONLY.
+ * Handles French AZERTY unshifted symbols (à&é"'(-è_ç) and Arabic-Indic digits.
+ */
+export function normalizeRfidDigits(raw: string): string {
+  if (!raw) return '';
+  let out = '';
+  for (const ch of raw) {
+    if (ch >= '0' && ch <= '9') {
+      out += ch;
+    } else if (AZERTY_AND_ARABIC_DIGIT_MAP[ch] !== undefined) {
+      out += AZERTY_AND_ARABIC_DIGIT_MAP[ch];
+    }
+  }
+  return out;
+}
+
+/**
+ * Extracts a pure digit (0-9) from a KeyboardEvent regardless of Windows keyboard layout (Arabic/French/English).
+ */
+export function extractDigitFromKeyEvent(e: KeyboardEvent): string {
+  if (e.code && e.code.startsWith('Digit') && e.code.length === 6) {
+    return e.code[5];
+  }
+  if (e.code && e.code.startsWith('Numpad') && e.code.length === 7 && e.code[6] >= '0' && e.code[6] <= '9') {
+    return e.code[6];
+  }
+  return normalizeRfidDigits(e.key);
+}

@@ -50,7 +50,10 @@ import {
   validateStudentAttendanceRegistration,
   calculateCurrentGroupSession,
   calculateAutoMissedSessions,
+  normalizeRfidDigits,
 } from '../../utils/attendanceValidation';
+import { SmartCardScannerTab } from './SmartCardScannerTab';
+import { StudentCardsDirectoryTab } from './StudentCardsDirectoryTab';
 import { CourseSelect } from './CourseSelect';
 
 /**
@@ -393,7 +396,7 @@ const AttendanceStatusBoxes: React.FC<AttendanceStatusBoxesProps> = ({
         : ((todayLog.status || todayLog.type) as TodayBoxStatus))
     : null;
 
-  const validation = validateStudentAttendanceRegistration(student);
+  const validation = validateStudentAttendanceRegistration(student, Date.now(), 'manual');
   const isSessionsExceeded = !activeStatus && validation.blockReason === 'sessions_exceeded';
 
   const boxSize = compact ? '34px' : '36px';
@@ -421,20 +424,6 @@ const AttendanceStatusBoxes: React.FC<AttendanceStatusBoxesProps> = ({
       idleBg: '#f0fdf4',
       idleBorder: '#86efac',
       idleColor: '#15803d',
-    },
-    {
-      key: 'late',
-      letter: 'ت',
-      title: isSessionsExceeded
-        ? 'انتهت حصص الاشتراك - يجب إعادة الاشتراك أولاً'
-        : activeStatus === 'late'
-        ? `متأخر اليوم (${todayLog?.time || ''})`
-        : 'تسجيل حضور متأخر (ت - يُحتسب ضمن الحصص)',
-      activeBg: '#d97706',
-      activeBorder: '#b45309',
-      idleBg: '#fffbeb',
-      idleBorder: '#fcd34d',
-      idleColor: '#b45309',
     },
     {
       key: 'absent_counted',
@@ -514,7 +503,11 @@ const AttendanceStatusBoxes: React.FC<AttendanceStatusBoxesProps> = ({
   );
 };
 
-export const Attendance: React.FC = () => {
+interface AttendanceProps {
+  initialViewMode?: 'roster' | 'smart_card' | 'cards_directory';
+}
+
+export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
   const { success, warning } = useToast();
   const {
     courses,
@@ -524,8 +517,11 @@ export const Attendance: React.FC = () => {
     recordPayment,
     deleteDebt,
     incrementStudentSession,
+    convertAutoAbsenceToPresent,
     setStudentTodayAttendanceStatus,
     cancelTodayCourseSession,
+    startNewCourseMonth,
+    toggleStudentArchiveStatus,
     recordStudentAbsence,
     recordBatchAbsence,
     renewStudentSubscription,
@@ -536,6 +532,15 @@ export const Attendance: React.FC = () => {
     removeStudentFromCourse,
     enrollStudentToCourse,
   } = useData();
+
+  // Attendance View Mode: 'roster' | 'smart_card' | 'cards_directory'
+  const [attendanceViewMode, setAttendanceViewMode] = useState<'roster' | 'smart_card' | 'cards_directory'>(
+    initialViewMode || 'roster'
+  );
+
+  useEffect(() => {
+    setAttendanceViewMode(initialViewMode || 'roster');
+  }, [initialViewMode]);
 
   // Course Advanced Filter States
   const [courseSearch, setCourseSearch] = useState('');
@@ -670,9 +675,9 @@ export const Attendance: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [searchQuery]);
 
-  // Quick Filter Tabs: 'all' | 'pending_today' | 'attended_today' | 'absent_today' | 'paid' | 'debtors' | 'partial_debtors' | 'single_session'
+  // Quick Filter Tabs: 'all' | 'pending_today' | 'attended_today' | 'absent_today' | 'paid' | 'exempt' | 'debtors' | 'partial_debtors' | 'single_session' | 'archived'
   const [todayFilterTab, setTodayFilterTab] = useState<
-    'all' | 'pending_today' | 'attended_today' | 'absent_today' | 'paid' | 'debtors' | 'partial_debtors' | 'single_session'
+    'all' | 'pending_today' | 'attended_today' | 'absent_today' | 'paid' | 'exempt' | 'debtors' | 'partial_debtors' | 'single_session' | 'archived'
   >('all');
 
   // Toggle Switch: Auto-move students who attended today to the bottom of the list
@@ -680,7 +685,10 @@ export const Attendance: React.FC = () => {
 
   const todayDateStr = new Date().toISOString().split('T')[0];
 
-  const enrolledList = activeCourse?.enrolledList || [];
+  const rawEnrolledList = activeCourse?.enrolledList || [];
+  const enrolledList = useMemo(() => rawEnrolledList.filter((s) => s.status !== 'inactive'), [rawEnrolledList]);
+  const archivedList = useMemo(() => rawEnrolledList.filter((s) => s.status === 'inactive'), [rawEnrolledList]);
+  const archivedCount = archivedList.length;
 
   // Group's current milestone: highest session progress reached in the current cycle
   const maxCourseSessions = useMemo(() => {
@@ -736,6 +744,20 @@ export const Attendance: React.FC = () => {
   // Cancel today's course session (Teacher Absent) modal state
   const [isCancelSessionModalOpen, setIsCancelSessionModalOpen] = useState(false);
 
+  // Start New Month modal state
+  const [isNewMonthModalOpen, setIsNewMonthModalOpen] = useState(false);
+  const [newMonthStartDate, setNewMonthStartDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [newMonthArchiveInactive, setNewMonthArchiveInactive] = useState(true);
+
+  // PDF Monthly Filter modal state
+  const [isPrintPdfModalOpen, setIsPrintPdfModalOpen] = useState(false);
+  const [pdfStartDate, setPdfStartDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+  });
+  const [pdfEndDate, setPdfEndDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [pdfIncludeArchived, setPdfIncludeArchived] = useState(false);
+
   // Single session student: registered as single session or has single session attendance logs without full course subscription
   const isStudentSingleSession = (std: Student) => {
     const singleSessionLogs = (std.attendanceLogs || []).filter(
@@ -752,8 +774,10 @@ export const Attendance: React.FC = () => {
     return singleSessionLogs.length > 0 && !latestRenewalLog;
   };
 
-  // Course subscription paid: paid full course subscription (separated from single session) and owes no debt
-  const isStudentPaid = (std: Student) => !isStudentSingleSession(std) && (std.isExempt || (std.totalDebt || 0) <= 0);
+  // Course subscription paid: paid full course subscription (EXCLUDES exempt and single-session students)
+  const isStudentPaid = (std: Student) => !std.isExempt && !isStudentSingleSession(std) && (std.totalDebt || 0) <= 0;
+  // Exempt student
+  const isStudentExempt = (std: Student) => !!std.isExempt;
 
   // Helper to calculate payments made specifically in the active subscription cycle
   const getStudentCyclePaid = (std: Student): number => {
@@ -829,6 +853,7 @@ export const Attendance: React.FC = () => {
   const pendingTodayStudents = useMemo(() => enrolledList.filter(isStudentPendingToday), [enrolledList, todayDateStr]);
   const pendingTodayCount = pendingTodayStudents.length;
   const paidCount = enrolledList.filter(isStudentPaid).length;
+  const exemptCount = enrolledList.filter(isStudentExempt).length;
   const debtorsCount = enrolledList.filter(isStudentDebtor).length;
   const partialDebtorsCount = enrolledList.filter(isStudentPartialDebtor).length;
   const singleSessionStudentsCount = enrolledList.filter(isStudentSingleSession).length;
@@ -865,7 +890,7 @@ export const Attendance: React.FC = () => {
 
 
   const filteredStudents = useMemo(() => {
-    let list = enrolledList.slice();
+    let list = todayFilterTab === 'archived' ? archivedList.slice() : enrolledList.slice();
 
     // 1. Search Query filter
     if (searchQuery.trim()) {
@@ -888,12 +913,16 @@ export const Attendance: React.FC = () => {
       list = list.filter(isStudentAbsentToday);
     } else if (todayFilterTab === 'paid') {
       list = list.filter(isStudentPaid);
+    } else if (todayFilterTab === 'exempt') {
+      list = list.filter(isStudentExempt);
     } else if (todayFilterTab === 'debtors') {
       list = list.filter(isStudentDebtor);
     } else if (todayFilterTab === 'partial_debtors') {
       list = list.filter(isStudentPartialDebtor);
     } else if (todayFilterTab === 'single_session') {
       list = list.filter(isStudentSingleSession);
+    } else if (todayFilterTab === 'archived') {
+      // Already using archivedList above
     }
 
     // 3. Sort comparator function
@@ -934,7 +963,7 @@ export const Attendance: React.FC = () => {
     }
 
     return list;
-  }, [enrolledList, searchQuery, todayFilterTab, moveAttendedToBottom, studentSortBy, todayDateStr]);
+  }, [enrolledList, archivedList, searchQuery, todayFilterTab, moveAttendedToBottom, studentSortBy, todayDateStr]);
 
   // Student Attendance History Log Modal
   const [studentForLogs, setStudentForLogs] = useState<Student | null>(null);
@@ -1625,10 +1654,10 @@ export const Attendance: React.FC = () => {
     if (!activeCourse) return;
 
     const hasUnpaidDebt = !student.isExempt && (student.totalDebt || 0) > 0;
-    const isFirstSessionWithDebt =
+    const isDebtSessionAllowed =
       (status === 'present' || status === 'late') &&
       hasUnpaidDebt &&
-      (student.attendedSessions || 0) === 0;
+      (student.attendedSessions || 0) < 2;
 
     const res = setStudentTodayAttendanceStatus(activeCourse.id, student.id, status);
 
@@ -1648,10 +1677,16 @@ export const Attendance: React.FC = () => {
       absent_uncounted: 'غياب بعذر / معفى (ع)',
     };
 
-    if (isFirstSessionWithDebt) {
+    if (res.autoMarkedAbsences && res.autoMarkedAbsences.length > 0) {
+      const missedNums = res.autoMarkedAbsences.map((a) => a.sessionNumber).join(' و ');
       warning(
-        `تنبيه مالي: التلميذ "${res.studentName}" عليه دين غير مسدد (${formatDZD(student.totalDebt)})! هذه هي الحصة الأولى والوحيدة المسموحة بالدين.`,
-        'حصة أولى مسموحة بالدين'
+        `يبدو أن التلميذ "${res.studentName}" لم يحضر للحصة (${missedNums})، تم تسجيلها على الغياب وتسجيل حضوره اليوم في الحصة ${res.attended}.`,
+        'تنبيه غياب حصة سابقة'
+      );
+    } else if (isDebtSessionAllowed) {
+      warning(
+        `تنبيه مالي: التلميذ "${res.studentName}" عليه دين غير مسدد (${formatDZD(student.totalDebt)})! هذه الحصة رقم ${res.attended} من أصل حصتين مسموحتين بالدين.`,
+        'حصة مسموحة بالدين'
       );
     } else if (res.isExceeded) {
       warning(
@@ -1697,15 +1732,15 @@ export const Attendance: React.FC = () => {
     const targetStudent = activeCourse.enrolledList?.find((s) => s.id === studentId);
     if (!targetStudent) return;
 
-    // Validate 2-hour cooldown & Debt rule (max 1 session while in debt)
-    const validation = validateStudentAttendanceRegistration(targetStudent);
+    // Validate 10-minute manual cooldown & Debt rule (max 2 sessions while in debt)
+    const validation = validateStudentAttendanceRegistration(targetStudent, Date.now(), 'manual');
     if (!validation.allowed) {
       warning(validation.errorMessage || 'التسجيل غير متاح حالياً.', validation.errorTitle || 'تنبيه التسجيل');
       return;
     }
 
     const hasUnpaidDebt = !targetStudent.isExempt && (targetStudent.totalDebt || 0) > 0;
-    const isFirstSessionWithDebt = hasUnpaidDebt && (targetStudent.attendedSessions || 0) === 0;
+    const isDebtSessionAllowed = hasUnpaidDebt && (targetStudent.attendedSessions || 0) < 2;
 
     const res = incrementStudentSession(activeCourse.id, studentId);
 
@@ -1714,11 +1749,17 @@ export const Attendance: React.FC = () => {
       return;
     }
 
-    // Warning alert for user if the student attended their single allowed session with debt
-    if (isFirstSessionWithDebt) {
+    // Warning alert for user if the student attended an allowed session with debt
+    if (res.autoMarkedAbsences && res.autoMarkedAbsences.length > 0) {
+      const missedNums = res.autoMarkedAbsences.map((a) => a.sessionNumber).join(' و ');
       warning(
-        `تنبيه مالي: التلميذ "${res.studentName}" عليه دين غير مسدد (متبقي بذمته: ${formatDZD(targetStudent.totalDebt)})! هذه هي الحصة الأولى والوحيدة المسموحة بالدين، ولن يسمح له النظام بتسجيل الحصة الثانية إلا بعد تسديد دينه.`,
-        'حصة أولى مسموحة بالدين'
+        `يبدو أن التلميذ "${res.studentName}" لم يحضر للحصة (${missedNums})، تم تسجيلها على الغياب وتسجيل حضوره اليوم في الحصة ${res.attended}.`,
+        'تنبيه غياب حصة سابقة'
+      );
+    } else if (isDebtSessionAllowed) {
+      warning(
+        `تنبيه مالي: التلميذ "${res.studentName}" عليه دين غير مسدد (متبقي بذمته: ${formatDZD(targetStudent.totalDebt)})! هذه الحصة رقم ${res.attended} من أصل حصتين مسموحتين بالدين، ولن يسمح له النظام بتسجيل الحصة الثالثة إلا بعد تسديد دينه.`,
+        'حصة مسموحة بالدين'
       );
     } else if (res.isExceeded) {
       const overCount = res.attended - res.total;
@@ -2655,8 +2696,52 @@ export const Attendance: React.FC = () => {
     }
   };
 
-  // Direct 1-Click Print / Export Course Attendance Sheet (PDF)
-  const handlePrintCourseAttendanceSheet = () => {
+  const handleOpenPrintPdfModal = () => {
+    if (!activeCourse) return;
+    let savedStart = '';
+    try {
+      savedStart = localStorage.getItem(`course_month_start_${activeCourse.id}`) || '';
+    } catch {
+      // ignore
+    }
+    if (!savedStart) {
+      // Check if any student has a 'بداية شهر جديد' log marker
+      for (const s of activeCourse.enrolledList || []) {
+        const mLog = (s.attendanceLogs || []).find(
+          (l) => l && (l.status === 'renewed' || l.type === 'renewed') && l.notes?.includes('بداية شهر جديد')
+        );
+        if (mLog?.date && mLog.date > savedStart) {
+          savedStart = mLog.date;
+        }
+      }
+    }
+    const nowD = new Date();
+    const defaultStart = savedStart || `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-01`;
+    setPdfStartDate(defaultStart);
+    setPdfEndDate(todayDateStr);
+    setPdfIncludeArchived(false);
+    setIsPrintPdfModalOpen(true);
+  };
+
+  const handleExecuteNewMonth = () => {
+    if (!activeCourse) return;
+    const res = startNewCourseMonth(activeCourse.id, {
+      startDate: newMonthStartDate || todayDateStr,
+      archiveInactive: newMonthArchiveInactive,
+    });
+    setIsNewMonthModalOpen(false);
+    success(
+      `تم بدء الشهر الجديد لفوج "${res.courseTitle}": ${res.resetFinishedCount} تلميذ بدأوا شهراً جديداً (غير خالص)، ${res.carriedOverCount} تلميذ تم ترحيل حصصهم المتبقية (خالص)، و${res.archivedCount} تلميذ متوقف نُقلوا للأرشيف بدون حذف.`,
+      'بداية شهر جديد'
+    );
+  };
+
+  // Monthly Filtered Print / Export Course Attendance Sheet (PDF)
+  const handlePrintCourseAttendanceSheet = (
+    startDate?: string,
+    endDate?: string,
+    includeArchived: boolean = false
+  ) => {
     if (!activeCourse) return;
 
     const printWin = window.open('', '_blank', 'width=900,height=1000');
@@ -2669,7 +2754,18 @@ export const Attendance: React.FC = () => {
     const now = new Date();
     const todayAr = formatDateArabic(todayDateStr);
     const nowTime = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-    const enrolled = activeCourse.enrolledList || [];
+    const rawList = activeCourse.enrolledList || [];
+    const enrolled = rawList.filter((s) => {
+      if (includeArchived) return true;
+      if (s.status !== 'inactive') return true;
+      // Include archived student ONLY if they actually had activity inside the requested date range
+      if (startDate && endDate) {
+        return (s.attendanceLogs || []).some(
+          (l) => l && l.date && l.date >= startDate && l.date <= endDate
+        );
+      }
+      return false;
+    });
 
     const totalStudents = enrolled.length;
     const attendedCount = enrolled.filter(isStudentAttendedToday).length;
@@ -2681,7 +2777,15 @@ export const Attendance: React.FC = () => {
       .map((std, idx) => {
         const logs = std.attendanceLogs || [];
         const latestRenewalIdx = logs.findIndex((l) => l.status === 'renewed' || l.type === 'renewed');
-        const currentLogs = latestRenewalIdx === -1 ? logs : logs.slice(0, latestRenewalIdx);
+        const cycleLogs = latestRenewalIdx === -1 ? logs : logs.slice(0, latestRenewalIdx);
+        const currentLogs = startDate || endDate
+          ? logs.filter((l) => {
+              if (!l || !l.date) return false;
+              if (startDate && l.date < startDate) return false;
+              if (endDate && l.date > endDate) return false;
+              return true;
+            })
+          : cycleLogs;
 
         const attended = std.attendedSessions || 0;
         const total = std.totalSessions || activeCourse.totalSessionsDefault || 4;
@@ -2707,7 +2811,7 @@ export const Attendance: React.FC = () => {
 
         // Attendance & absence log dates
         const presentDates = currentLogs
-          .filter((l) => l.status === 'present' || l.type === 'present' || l.status === 'single_session')
+          .filter((l) => l.status === 'present' || l.type === 'present' || l.status === 'late' || l.type === 'late' || l.status === 'single_session')
           .map((l) => (l.date ? formatDateArabic(l.date) : ''))
           .filter(Boolean);
 
@@ -2799,6 +2903,7 @@ export const Attendance: React.FC = () => {
           </div>
           <div class="meta-box">
             <div>التاريخ: <strong>${todayAr}</strong></div>
+            ${startDate || endDate ? `<div>الفترة: <strong>${startDate ? formatDateArabic(startDate) : 'البداية'} ← ${endDate ? formatDateArabic(endDate) : todayAr}</strong></div>` : ''}
             <div>توقيت الاستخراج: <strong>${nowTime}</strong></div>
           </div>
         </div>
@@ -2861,23 +2966,23 @@ export const Attendance: React.FC = () => {
     printWin.document.close();
   };
 
-  const totalEnrolled = activeCourse?.enrolledList?.length || 0;
-  const totalSessionsConsumed = activeCourse?.enrolledList?.reduce((acc, s) => acc + (s.attendedSessions || 0), 0) || 0;
-  const totalSessionsCapacity = activeCourse?.enrolledList?.reduce((acc, s) => acc + (s.totalSessions && s.totalSessions > 0 ? s.totalSessions : (activeCourse.totalSessionsDefault || 4)), 0) || 0;
-  const totalOverdueStudents = activeCourse?.enrolledList?.filter((s) => (s.attendedSessions || 0) > (s.totalSessions && s.totalSessions > 0 ? s.totalSessions : (activeCourse.totalSessionsDefault || 4))).length || 0;
+  const totalEnrolled = enrolledList.length;
+  const totalSessionsConsumed = enrolledList.reduce((acc, s) => acc + (s.attendedSessions || 0), 0);
+  const totalSessionsCapacity = enrolledList.reduce((acc, s) => acc + (s.totalSessions && s.totalSessions > 0 ? s.totalSessions : (activeCourse?.totalSessionsDefault || 4)), 0);
+  const totalOverdueStudents = enrolledList.filter((s) => (s.attendedSessions || 0) > (s.totalSessions && s.totalSessions > 0 ? s.totalSessions : (activeCourse?.totalSessionsDefault || 4))).length;
 
   return (
     <div>
       <PageHeader
-        title="الحضور والغياب"
+        title={attendanceViewMode === 'cards_directory' ? 'بطاقات التلاميذ' : 'الحضور والغياب'}
         actions={
-          activeCourse ? (
+          attendanceViewMode !== 'cards_directory' && activeCourse ? (
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <Button
                 variant="outline"
                 size="sm"
                 rightIcon={<Printer size={15} />}
-                onClick={handlePrintCourseAttendanceSheet}
+                onClick={handleOpenPrintPdfModal}
                 title="طباعة / تصدير كشف الحضور ومتابعة استهلاك الحصص مباشرة كملف PDF"
                 style={{
                   backgroundColor: '#ffffff',
@@ -2901,7 +3006,83 @@ export const Attendance: React.FC = () => {
         }
       />
 
-      {/* Enhanced Course Selector & Advanced Filter Bar */}
+      {/* Top Attendance View Mode Tabs (shown ONLY in Attendance page, NOT in Cards Directory page) */}
+      {attendanceViewMode !== 'cards_directory' && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            marginBottom: 'var(--space-6)',
+            borderBottom: '2px solid var(--color-border, #e2e8f0)',
+            paddingBottom: '0px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setAttendanceViewMode('roster')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 20px',
+              borderRadius: '10px 10px 0 0',
+              border: 'none',
+              borderBottom: attendanceViewMode === 'roster' ? '3px solid var(--color-primary, #2563eb)' : '3px solid transparent',
+              backgroundColor: attendanceViewMode === 'roster' ? 'rgba(37, 99, 235, 0.08)' : 'transparent',
+              color: attendanceViewMode === 'roster' ? 'var(--color-primary, #2563eb)' : 'var(--color-text-secondary, #64748b)',
+              fontWeight: 800,
+              fontSize: '0.9375rem',
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <Users size={18} />
+            <span>جدول الحضور وتفاصيل الفوج</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAttendanceViewMode('smart_card')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 20px',
+              borderRadius: '10px 10px 0 0',
+              border: 'none',
+              borderBottom: attendanceViewMode === 'smart_card' ? '3px solid #0284c7' : '3px solid transparent',
+              backgroundColor: attendanceViewMode === 'smart_card' ? 'rgba(2, 132, 199, 0.1)' : 'transparent',
+              color: attendanceViewMode === 'smart_card' ? '#0284c7' : 'var(--color-text-secondary, #64748b)',
+              fontWeight: 800,
+              fontSize: '0.9375rem',
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <CreditCard size={18} />
+            <span>ماسح البطاقات الذكي السريع (RFID / Barcode)</span>
+            <span
+              style={{
+                fontSize: '0.6875rem',
+                fontWeight: 800,
+                padding: '2px 8px',
+                borderRadius: '12px',
+                backgroundColor: '#dcfce7',
+                color: '#15803d',
+                border: '1px solid #86efac',
+              }}
+            >
+              مسح سريع
+            </span>
+          </button>
+        </div>
+      )}
+
+      {attendanceViewMode === 'roster' ? (
+        <>
+          {/* Enhanced Course Selector & Advanced Filter Bar */}
           <Card style={{ marginBottom: 'var(--space-6)', overflow: 'visible' }}>
         {courses.length === 0 ? (
           <div style={{ padding: '16px', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.875rem' }}>
@@ -3520,6 +3701,29 @@ export const Attendance: React.FC = () => {
                   <Button
                     variant="outline"
                     size="sm"
+                    rightIcon={<Calendar size={14} color="#2563eb" />}
+                    onClick={() => {
+                      setNewMonthStartDate(todayDateStr);
+                      setNewMonthArchiveInactive(true);
+                      setIsNewMonthModalOpen(true);
+                    }}
+                    style={{
+                      whiteSpace: 'nowrap',
+                      backgroundColor: '#eff6ff',
+                      color: '#1d4ed8',
+                      borderColor: '#93c5fd',
+                      fontWeight: 700,
+                    }}
+                    title="بدء شهر جديد لهذا الفوج: تصفير من أنهى حصصه، ترحيل المتبقي، وأرشفة المتوقفين"
+                  >
+                    بداية شهر جديد
+                  </Button>
+                )}
+
+                {activeCourse && (
+                  <Button
+                    variant="outline"
+                    size="sm"
                     rightIcon={<Ban size={14} color="#b91c1c" />}
                     onClick={() => {
                       if (attendedTodayCount + absentTodayCount === 0) {
@@ -3552,7 +3756,7 @@ export const Attendance: React.FC = () => {
                     variant="outline"
                     size="sm"
                     rightIcon={<Printer size={14} />}
-                    onClick={handlePrintCourseAttendanceSheet}
+                    onClick={handleOpenPrintPdfModal}
                     style={{
                       whiteSpace: 'nowrap',
                       backgroundColor: '#ffffff',
@@ -3764,6 +3968,40 @@ export const Attendance: React.FC = () => {
 
                 <button
                   type="button"
+                  onClick={() => setTodayFilterTab('exempt')}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: '6px',
+                    border: todayFilterTab === 'exempt' ? '1px solid #d97706' : '1px solid var(--color-border)',
+                    backgroundColor: todayFilterTab === 'exempt' ? '#d97706' : '#ffffff',
+                    color: todayFilterTab === 'exempt' ? '#ffffff' : 'var(--color-text-primary)',
+                    fontSize: '0.8125rem',
+                    fontWeight: todayFilterTab === 'exempt' ? 700 : 500,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                  title="عرض التلاميذ المعفيين من الدفع فقط"
+                >
+                  <span>المعفيين</span>
+                  <span
+                    style={{
+                      fontSize: '0.6875rem',
+                      padding: '1px 6px',
+                      borderRadius: '10px',
+                      backgroundColor: todayFilterTab === 'exempt' ? 'rgba(255,255,255,0.25)' : '#fef3c7',
+                      color: todayFilterTab === 'exempt' ? '#ffffff' : '#92400e',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {exemptCount}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setTodayFilterTab('debtors')}
                   style={{
                     padding: '5px 12px',
@@ -3861,6 +4099,40 @@ export const Attendance: React.FC = () => {
                     }}
                   >
                     {singleSessionStudentsCount}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTodayFilterTab('archived')}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: '6px',
+                    border: todayFilterTab === 'archived' ? '1px solid #475569' : '1px solid var(--color-border)',
+                    backgroundColor: todayFilterTab === 'archived' ? '#475569' : '#ffffff',
+                    color: todayFilterTab === 'archived' ? '#ffffff' : 'var(--color-text-secondary)',
+                    fontSize: '0.8125rem',
+                    fontWeight: todayFilterTab === 'archived' ? 700 : 500,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                  title="عرض التلاميذ المؤرشفين من الأشهر السابقة (محفوظون دون حذف)"
+                >
+                  <span>الأرشيف</span>
+                  <span
+                    style={{
+                      fontSize: '0.6875rem',
+                      padding: '1px 6px',
+                      borderRadius: '10px',
+                      backgroundColor: todayFilterTab === 'archived' ? 'rgba(255,255,255,0.25)' : '#f1f5f9',
+                      color: todayFilterTab === 'archived' ? '#ffffff' : '#475569',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {archivedCount}
                   </span>
                 </button>
               </div>
@@ -4054,7 +4326,6 @@ export const Attendance: React.FC = () => {
               </span>
               <span style={{ display: 'flex', alignItems: 'center', gap: '6px', marginInlineStart: 'auto', padding: '2px 8px', backgroundColor: '#ffffff', borderRadius: '6px', border: '1px solid var(--color-border)' }}>
                 <strong style={{ color: '#16a34a' }}>ح</strong> حاضر •{' '}
-                <strong style={{ color: '#d97706' }}>ت</strong> متأخر •{' '}
                 <strong style={{ color: '#dc2626' }}>غ</strong> غائب محسوب •{' '}
                 <strong style={{ color: '#2563eb' }}>ع</strong> بعذر
               </span>
@@ -4464,11 +4735,27 @@ export const Attendance: React.FC = () => {
                         </td>
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <AttendanceStatusBoxes
-                              student={std}
-                              todayDateStr={todayDateStr}
-                              onSelectStatus={handleStatusBoxClick}
-                            />
+                            {std.status === 'inactive' ? (
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                rightIcon={<RotateCw size={14} />}
+                                onClick={() => {
+                                  if (!activeCourse) return;
+                                  toggleStudentArchiveStatus(activeCourse.id, std.id);
+                                  success(`تم إرجاع التلميذ "${std.fullName}" إلى قائمة الفوج النشطة بنجاح.`, 'تم الإرجاع');
+                                }}
+                                style={{ backgroundColor: '#059669', borderColor: '#047857' }}
+                              >
+                                إرجاع للفوج
+                              </Button>
+                            ) : (
+                              <AttendanceStatusBoxes
+                                student={std}
+                                todayDateStr={todayDateStr}
+                                onSelectStatus={handleStatusBoxClick}
+                              />
+                            )}
 
                             {/* Dropdown Menu Trigger for Extra Actions */}
                             <div style={{ position: 'relative' }}>
@@ -5339,6 +5626,217 @@ export const Attendance: React.FC = () => {
           </div>
         </div>
       )}
+        </>
+      ) : attendanceViewMode === 'smart_card' ? (
+        <SmartCardScannerTab
+          activeCourse={activeCourse}
+          courses={filteredCourses.length > 0 ? filteredCourses : courses}
+          teachers={teachers}
+          schoolName={currentSchool?.name || 'مدرسة النور'}
+          onSelectCourse={setSelectedCourseId}
+          incrementStudentSession={incrementStudentSession}
+          convertAutoAbsenceToPresent={convertAutoAbsenceToPresent}
+          undoStudentAttendance={undoStudentAttendance}
+          recordBatchAbsence={recordBatchAbsence}
+          updateStudent={updateStudent}
+          onEnrollNewWithCard={(cardId) => {
+            handleOpenEnrollModal();
+            setEnrollStdCardId(cardId);
+            setAttendanceViewMode('roster');
+            setIsEnrollModalOpen(true);
+          }}
+          onOpenRenewModal={(student) => {
+            openRenewModal(student);
+          }}
+          onOpenPayDebtModal={(student, cId) => {
+            if (cId && cId !== activeCourse?.id) {
+              setSelectedCourseId(cId);
+            }
+            openPayDebtModal(student);
+          }}
+        />
+      ) : (
+        <StudentCardsDirectoryTab
+          courses={courses}
+          teachers={teachers}
+          currentSchool={currentSchool}
+          updateStudent={updateStudent}
+          enrollStudentToCourse={enrollStudentToCourse}
+          onSelectCourse={setSelectedCourseId}
+          onSwitchToScanner={() => setAttendanceViewMode('smart_card')}
+          onSwitchToRoster={() => setAttendanceViewMode('roster')}
+        />
+      )}
+
+      {/* Start New Month Modal */}
+      <Modal
+        isOpen={isNewMonthModalOpen}
+        onClose={() => setIsNewMonthModalOpen(false)}
+        title="بداية شهر جديد للفوج"
+        description={`تهيئة دورة الشهر الجديد لفوج: ${activeCourse?.title || ''} بدون حذف أي سجل تاريخي`}
+        maxWidth="540px"
+        footer={
+          <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-start' }}>
+            <Button
+              variant="primary"
+              rightIcon={<Calendar size={15} />}
+              onClick={handleExecuteNewMonth}
+            >
+              تأكيد بدء الشهر الجديد
+            </Button>
+            <Button variant="secondary" onClick={() => setIsNewMonthModalOpen(false)}>
+              إلغاء
+            </Button>
+          </div>
+        }
+      >
+        {(() => {
+          const defaultTotal = activeCourse?.totalSessionsDefault && activeCourse.totalSessionsDefault > 0 ? activeCourse.totalSessionsDefault : 4;
+          let previewFinished = 0;
+          let previewCarried = 0;
+          let previewArchived = 0;
+
+          enrolledList.forEach((std) => {
+            const logs = std.attendanceLogs || [];
+            const latestRenewIdx = logs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
+            const cycleLogs = latestRenewIdx === -1 ? logs : logs.slice(0, latestRenewIdx);
+            const hasCycleSessions = cycleLogs.some((l) => {
+              const st = l?.status || l?.type;
+              return st === 'present' || st === 'late' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session';
+            });
+            const attended = std.attendedSessions || 0;
+            const total = std.totalSessions && std.totalSessions > 0 ? std.totalSessions : defaultTotal;
+            if (isStudentSingleSession(std) || (newMonthArchiveInactive && !hasCycleSessions && attended === 0)) {
+              previewArchived++;
+            } else if (attended >= total) {
+              previewFinished++;
+            } else {
+              previewCarried++;
+            }
+          });
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontSize: '0.875rem' }}>
+              <Input
+                label="تاريخ بداية الشهر الجديد"
+                type="date"
+                value={newMonthStartDate}
+                onChange={(e) => setNewMonthStartDate(e.target.value)}
+                required
+              />
+
+              <div
+                style={{
+                  padding: '12px 14px',
+                  backgroundColor: 'var(--color-bg-surface-secondary)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: '8px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                  lineHeight: 1.6,
+                }}
+              >
+                <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>ملخص ما سيحدث تلقائياً:</div>
+                <div>
+                  • <strong>{previewFinished}</strong> تلميذ أنهوا حصصهم (4/4 أو أكثر): يبدأون من <strong>0/{defaultTotal}</strong> بحالة <strong>غير خالص</strong> (ما عدا المعفيين).
+                </div>
+                <div>
+                  • <strong>{previewCarried}</strong> تلميذ لديهم حصص متبقية (مثلاً 3/4): تُرحَّل حصصهم المتبقية فقط (مثلاً <strong>0/1 خالص</strong>) وتُقفل عند إكمالها للتجديد.
+                </div>
+                  <div>
+                    • <strong>{previewArchived}</strong> تلميذ (أصحاب الحصة الواحدة + المتوقفين): يُنقلون إلى تبويب <strong>الأرشيف</strong> دون حذف أي سجل، ويمكن إرجاعهم في أي وقت.
+                  </div>
+              </div>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--color-border)',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={newMonthArchiveInactive}
+                  onChange={(e) => setNewMonthArchiveInactive(e.target.checked)}
+                />
+                <span>أرشفة التلاميذ المتوقفين (الذين لم يحضروا أي حصة) دون حذفهم</span>
+              </label>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* PDF Monthly Filter Modal */}
+      <Modal
+        isOpen={isPrintPdfModalOpen}
+        onClose={() => setIsPrintPdfModalOpen(false)}
+        title="تصفية وطباعة كشف الحضور (PDF)"
+        description={`حدد الشهر أو الفترة الزمنية لاستخراج كشف الحضور لفوج: ${activeCourse?.title || ''}`}
+        maxWidth="480px"
+        footer={
+          <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-start' }}>
+            <Button
+              variant="primary"
+              rightIcon={<Printer size={15} />}
+              onClick={() => {
+                setIsPrintPdfModalOpen(false);
+                handlePrintCourseAttendanceSheet(pdfStartDate, pdfEndDate, pdfIncludeArchived);
+              }}
+            >
+              طباعة / تصدير PDF
+            </Button>
+            <Button variant="secondary" onClick={() => setIsPrintPdfModalOpen(false)}>
+              إلغاء
+            </Button>
+          </div>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="grid grid-cols-2 sm:grid-cols-1 gap-3">
+            <Input
+              label="من تاريخ (بداية الشهر)"
+              type="date"
+              value={pdfStartDate}
+              onChange={(e) => setPdfStartDate(e.target.value)}
+            />
+            <Input
+              label="إلى تاريخ"
+              type="date"
+              value={pdfEndDate}
+              onChange={(e) => setPdfEndDate(e.target.value)}
+            />
+          </div>
+
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 12px',
+              borderRadius: '8px',
+              border: '1px solid var(--color-border)',
+              backgroundColor: 'var(--color-bg-surface-secondary)',
+              cursor: 'pointer',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={pdfIncludeArchived}
+              onChange={(e) => setPdfIncludeArchived(e.target.checked)}
+            />
+            <span>تضمين التلاميذ المؤرشفين (المتوقفين من أشهر سابقة)</span>
+          </label>
+        </div>
+      </Modal>
 
       {/* Cancel Today's Session (Teacher Absent) Confirmation Modal */}
       <Modal
@@ -5616,6 +6114,15 @@ export const Attendance: React.FC = () => {
           </div>
 
           <Input
+            label="رقم البطاقة الإلكترونية الذكية (RFID / Barcode)"
+            placeholder="امسح البطاقة بالقارئ أو اكتب الكود..."
+            value={editStdCardId}
+            onChange={(e) => setEditStdCardId(normalizeRfidDigits(e.target.value))}
+            prefixIcon={<CreditCard size={15} color="var(--color-primary, #2563eb)" />}
+            hint="يمكنك تمرير البطاقة على قارئ الـ RFID مباشرة لتسجيل الكود تلقائياً"
+          />
+
+          <Input
             label="سعر الاشتراك / الدورة (دج)"
             type="number"
             value={editStdPrice}
@@ -5860,6 +6367,15 @@ export const Attendance: React.FC = () => {
               required
             />
           </div>
+
+          <Input
+            label="رقم البطاقة الإلكترونية الذكية (RFID / Barcode) — اختياري"
+            placeholder="امسح البطاقة بالقارئ أو اكتب الكود..."
+            value={enrollStdCardId}
+            onChange={(e) => setEnrollStdCardId(normalizeRfidDigits(e.target.value))}
+            prefixIcon={<CreditCard size={15} color="var(--color-primary, #2563eb)" />}
+            hint="مرّر البطاقة على جهاز الـ RFID أو ماسح الباركود للربط الفوري"
+          />
 
           {/* Real-time Duplicate Student Warning Banner */}
           <DuplicateStudentBanner
