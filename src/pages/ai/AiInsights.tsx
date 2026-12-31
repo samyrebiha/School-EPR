@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   Trash2,
   Loader2,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
@@ -51,6 +53,149 @@ const QUICK_PROMPTS = [
   },
 ];
 
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} style={{ fontWeight: 800, color: 'var(--color-text-primary)' }}>
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          style={{
+            padding: '1px 6px',
+            borderRadius: '6px',
+            backgroundColor: 'rgba(23, 107, 103, 0.1)',
+            color: 'var(--color-primary)',
+            fontSize: '0.84em',
+            fontFamily: 'monospace',
+          }}
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+const FormattedAiResponse: React.FC<{ text: string }> = ({ text }) => {
+  const lines = text.split(/\r?\n/);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', lineHeight: 1.75 }}>
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) {
+          return <div key={idx} style={{ height: '4px' }} />;
+        }
+
+        if (/^-{3,}$/.test(line)) {
+          return (
+            <hr
+              key={idx}
+              style={{
+                border: 'none',
+                borderTop: '1px dashed var(--color-border)',
+                margin: '6px 0',
+              }}
+            />
+          );
+        }
+
+        const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+        if (headingMatch) {
+          const level = headingMatch[1].length;
+          return (
+            <div
+              key={idx}
+              style={{
+                marginTop: idx === 0 ? '0px' : '10px',
+                paddingRight: '10px',
+                borderRight: '3px solid var(--color-primary)',
+                fontWeight: 800,
+                fontSize: level === 1 ? '1.08rem' : level === 2 ? '1rem' : '0.95rem',
+                color: 'var(--color-primary)',
+              }}
+            >
+              {renderInlineMarkdown(headingMatch[2])}
+            </div>
+          );
+        }
+
+        const bulletMatch = line.match(/^[*\-•]\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px',
+                paddingRight: '6px',
+              }}
+            >
+              <span
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  backgroundColor: 'var(--color-primary)',
+                  marginTop: '9px',
+                  flexShrink: 0,
+                }}
+              />
+              <div style={{ flex: 1 }}>{renderInlineMarkdown(bulletMatch[1])}</div>
+            </div>
+          );
+        }
+
+        const numMatch = line.match(/^(\d+)[.)]\s+(.+)$/);
+        if (numMatch) {
+          return (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px',
+                paddingRight: '4px',
+              }}
+            >
+              <span
+                style={{
+                  minWidth: '22px',
+                  height: '22px',
+                  borderRadius: '6px',
+                  backgroundColor: 'rgba(23, 107, 103, 0.12)',
+                  color: 'var(--color-primary)',
+                  fontWeight: 800,
+                  fontSize: '0.78rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginTop: '2px',
+                  flexShrink: 0,
+                }}
+              >
+                {numMatch[1]}
+              </span>
+              <div style={{ flex: 1 }}>{renderInlineMarkdown(numMatch[2])}</div>
+            </div>
+          );
+        }
+
+        return <div key={idx}>{renderInlineMarkdown(line)}</div>;
+      })}
+    </div>
+  );
+};
+
 export const AiInsights: React.FC = () => {
   const { courses, teachers } = useData();
   const { currentSchool } = useSchool();
@@ -63,6 +208,14 @@ export const AiInsights: React.FC = () => {
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(() => getSavedGeminiApiKey());
   const [needsKeyHint, setNeedsKeyHint] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+
+  const handleCopyReply = (text: string, idx: number) => {
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx(null), 1800);
+    }).catch(() => {});
+  };
 
   const schoolSummary = useMemo(
     () => buildSchoolAiSummary(currentSchool?.name || 'مدرسة النور', courses, teachers),
@@ -121,6 +274,42 @@ export const AiInsights: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      <style>{`
+        @keyframes aiMessageEnter {
+          0% {
+            opacity: 0;
+            transform: translateY(10px) scale(0.99);
+          }
+          100% {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+        @keyframes aiDotPulse {
+          0%, 80%, 100% {
+            transform: scale(0.6);
+            opacity: 0.4;
+          }
+          40% {
+            transform: scale(1);
+            opacity: 1;
+          }
+        }
+        @keyframes aiShimmerLine {
+          0% { background-position: 200% 0; }
+          100% { background-position: -200% 0; }
+        }
+        .ai-msg-enter {
+          animation: aiMessageEnter 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        .ai-shimmer-bar {
+          height: 3px;
+          border-radius: 999px;
+          background: linear-gradient(90deg, rgba(23,107,103,0.12) 0%, var(--color-primary) 50%, rgba(23,107,103,0.12) 100%);
+          background-size: 200% 100%;
+          animation: aiShimmerLine 2.2s linear infinite;
+        }
+      `}</style>
       {/* Header */}
       <div
         style={{
@@ -325,43 +514,136 @@ export const AiInsights: React.FC = () => {
                 اختر أحد أزرار التحليل السريع أعلاه أو اكتب سؤالك هنا ليقوم الذكاء الاصطناعي بتحليل بيانات مدرستك فوراً.
               </div>
             ) : (
-              messages.map((msg, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    alignSelf: msg.role === 'user' ? 'flex-start' : 'stretch',
-                    maxWidth: msg.role === 'user' ? '82%' : '100%',
-                    padding: '12px 14px',
-                    borderRadius: '10px',
-                    backgroundColor:
-                      msg.role === 'user'
-                        ? 'var(--color-primary)'
-                        : 'var(--color-bg-surface-secondary)',
-                    color: msg.role === 'user' ? '#ffffff' : 'var(--color-text-primary)',
-                    border: msg.role === 'user' ? 'none' : '1px solid var(--color-border)',
-                    whiteSpace: 'pre-wrap',
-                    lineHeight: 1.7,
-                    fontSize: '0.9rem',
-                  }}
-                >
-                  {msg.text}
-                </div>
-              ))
+              messages.map((msg, idx) =>
+                msg.role === 'user' ? (
+                  <div
+                    key={idx}
+                    className="ai-msg-enter"
+                    style={{
+                      alignSelf: 'flex-start',
+                      maxWidth: '82%',
+                      padding: '10px 15px',
+                      borderRadius: '14px 14px 4px 14px',
+                      backgroundColor: 'var(--color-primary)',
+                      color: '#ffffff',
+                      lineHeight: 1.65,
+                      fontSize: '0.9rem',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {msg.text}
+                  </div>
+                ) : (
+                  <div
+                    key={idx}
+                    className="ai-msg-enter"
+                    style={{
+                      borderRadius: '14px',
+                      backgroundColor: 'var(--color-bg-surface)',
+                      border: '1px solid var(--color-border)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div className="ai-shimmer-bar" />
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 14px',
+                        backgroundColor: 'var(--color-bg-surface-secondary)',
+                        borderBottom: '1px solid var(--color-border)',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '7px',
+                          fontSize: '0.82rem',
+                          fontWeight: 800,
+                          color: 'var(--color-primary)',
+                        }}
+                      >
+                        <Sparkles size={15} />
+                        <span>تحليل المساعد الذكي</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyReply(msg.text, idx)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '4px 10px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--color-border)',
+                          backgroundColor: 'var(--color-bg-surface)',
+                          color: 'var(--color-text-secondary)',
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {copiedIdx === idx ? <Check size={13} color="#16a34a" /> : <Copy size={13} />}
+                        <span>{copiedIdx === idx ? 'تم النسخ' : 'نسخ'}</span>
+                      </button>
+                    </div>
+                    <div
+                      style={{
+                        padding: '16px 18px',
+                        color: 'var(--color-text-primary)',
+                        fontSize: '0.92rem',
+                      }}
+                    >
+                      <FormattedAiResponse text={msg.text} />
+                    </div>
+                  </div>
+                )
+              )
             )}
 
             {isLoading && (
               <div
+                className="ai-msg-enter"
                 style={{
+                  padding: '14px 16px',
+                  borderRadius: '12px',
+                  backgroundColor: 'var(--color-bg-surface-secondary)',
+                  border: '1px solid var(--color-border)',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '8px',
-                  color: 'var(--color-primary)',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
+                  justifyContent: 'space-between',
+                  gap: '12px',
                 }}
               >
-                <Loader2 size={16} className="animate-spin" />
-                <span>جارٍ تحليل بيانات المدرسة عبر Gemini AI...</span>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    color: 'var(--color-primary)',
+                    fontSize: '0.875rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  <Loader2 size={18} className="animate-spin" />
+                  <span>جارٍ قراءة بيانات المدرسة وإعداد التحليل الذكي...</span>
+                </div>
+                <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                  {[0, 1, 2].map((dot) => (
+                    <span
+                      key={dot}
+                      style={{
+                        width: '7px',
+                        height: '7px',
+                        borderRadius: '50%',
+                        backgroundColor: 'var(--color-primary)',
+                        animation: `aiDotPulse 1.2s infinite ease-in-out ${dot * 0.2}s`,
+                      }}
+                    />
+                  ))}
+                </div>
               </div>
             )}
           </div>
