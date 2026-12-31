@@ -12,6 +12,9 @@ import {
   Loader2,
   Copy,
   Check,
+  History,
+  Plus,
+  MessageSquare,
 } from 'lucide-react';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
@@ -196,12 +199,49 @@ const FormattedAiResponse: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
+const AI_CONVERSATIONS_STORAGE_KEY = 'school_ai_conversations_v1';
+
+interface SavedAiConversation {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: AiChatMessage[];
+}
+
+function loadSavedConversations(): SavedAiConversation[] {
+  try {
+    const raw = localStorage.getItem(AI_CONVERSATIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistConversations(items: SavedAiConversation[]): void {
+  try {
+    localStorage.setItem(AI_CONVERSATIONS_STORAGE_KEY, JSON.stringify(items.slice(0, 30)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const AiInsights: React.FC = () => {
   const { courses, teachers } = useData();
   const { currentSchool } = useSchool();
   const { success, error: showError } = useToast();
 
-  const [messages, setMessages] = useState<AiChatMessage[]>([]);
+  const [conversations, setConversations] = useState<SavedAiConversation[]>(() => loadSavedConversations());
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(() => {
+    const initial = loadSavedConversations();
+    return initial.length > 0 ? initial[0].id : null;
+  });
+  const [messages, setMessages] = useState<AiChatMessage[]>(() => {
+    const initial = loadSavedConversations();
+    return initial.length > 0 ? initial[0].messages : [];
+  });
+  const [showHistory, setShowHistory] = useState(false);
   const [inputPrompt, setInputPrompt] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
@@ -209,6 +249,64 @@ export const AiInsights: React.FC = () => {
   const [apiKeyInput, setApiKeyInput] = useState(() => getSavedGeminiApiKey());
   const [needsKeyHint, setNeedsKeyHint] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+
+  const saveMessagesToHistory = (nextMsgs: AiChatMessage[], targetId?: string | null) => {
+    if (nextMsgs.length === 0) return;
+    const firstUserMsg = nextMsgs.find((m) => m.role === 'user')?.text || 'محادثة جديدة';
+    const title = firstUserMsg.length > 44 ? `${firstUserMsg.slice(0, 44)}...` : firstUserMsg;
+    const nowIso = new Date().toISOString();
+    const convId = targetId || activeConversationId || `conv-${Date.now()}`;
+
+    setActiveConversationId(convId);
+    setConversations((prev) => {
+      const exists = prev.some((c) => c.id === convId);
+      const updated = exists
+        ? prev.map((c) => (c.id === convId ? { ...c, title, updatedAt: nowIso, messages: nextMsgs } : c))
+        : [{ id: convId, title, updatedAt: nowIso, messages: nextMsgs }, ...prev];
+      const sorted = [...updated].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      persistConversations(sorted);
+      return sorted;
+    });
+  };
+
+  const handleNewConversation = () => {
+    setActiveConversationId(null);
+    setMessages([]);
+    setInputPrompt('');
+  };
+
+  const handleSelectConversation = (conv: SavedAiConversation) => {
+    setActiveConversationId(conv.id);
+    setMessages(conv.messages);
+    setShowHistory(false);
+  };
+
+  const handleDeleteConversation = (convId: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setConversations((prev) => {
+      const filtered = prev.filter((c) => c.id !== convId);
+      persistConversations(filtered);
+      if (activeConversationId === convId) {
+        if (filtered.length > 0) {
+          setActiveConversationId(filtered[0].id);
+          setMessages(filtered[0].messages);
+        } else {
+          setActiveConversationId(null);
+          setMessages([]);
+        }
+      }
+      return filtered;
+    });
+  };
+
+  const handleClearAllConversations = () => {
+    setConversations([]);
+    setActiveConversationId(null);
+    setMessages([]);
+    persistConversations([]);
+    setShowHistory(false);
+    success('تم حذف جميع المحادثات السابقة بنجاح.', 'تم المسح');
+  };
 
   const handleCopyReply = (text: string, idx: number) => {
     navigator.clipboard?.writeText(text).then(() => {
@@ -264,10 +362,12 @@ export const AiInsights: React.FC = () => {
       return;
     }
 
-    setMessages([
+    const finalMsgs: AiChatMessage[] = [
       ...nextHistory,
       { role: 'model', text: res.reply || 'لم يتم استلام رد.' },
-    ]);
+    ];
+    setMessages(finalMsgs);
+    saveMessagesToHistory(finalMsgs, activeConversationId);
   };
 
   const { totals } = schoolSummary;
@@ -308,6 +408,37 @@ export const AiInsights: React.FC = () => {
           background: linear-gradient(90deg, rgba(23,107,103,0.12) 0%, var(--color-primary) 50%, rgba(23,107,103,0.12) 100%);
           background-size: 200% 100%;
           animation: aiShimmerLine 2.2s linear infinite;
+        }
+        @keyframes aiWaveBar {
+          0%, 100% {
+            transform: scaleY(0.28);
+            opacity: 0.55;
+          }
+          50% {
+            transform: scaleY(1);
+            opacity: 1;
+          }
+        }
+        @keyframes aiWaveGlow {
+          0%, 100% {
+            transform: translateX(0) scaleY(1);
+            opacity: 0.7;
+          }
+          50% {
+            transform: translateX(-18px) scaleY(1.18);
+            opacity: 1;
+          }
+        }
+        .ai-wave-bar {
+          width: 4px;
+          height: 28px;
+          border-radius: 999px;
+          background: linear-gradient(180deg, #06b6d4 0%, #176B67 55%, #3b82f6 100%);
+          transform-origin: center;
+          animation: aiWaveBar 1.1s ease-in-out infinite;
+        }
+        .ai-wave-svg {
+          animation: aiWaveGlow 3s ease-in-out infinite;
         }
       `}</style>
       {/* Header */}
@@ -354,7 +485,23 @@ export const AiInsights: React.FC = () => {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <Button
+            variant="primary"
+            size="sm"
+            rightIcon={<Plus size={15} />}
+            onClick={handleNewConversation}
+          >
+            محادثة جديدة
+          </Button>
+          <Button
+            variant={showHistory ? 'primary' : 'secondary'}
+            size="sm"
+            rightIcon={<History size={15} />}
+            onClick={() => setShowHistory((v) => !v)}
+          >
+            سجل المحادثات ({conversations.length})
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -363,18 +510,96 @@ export const AiInsights: React.FC = () => {
           >
             {apiKeyInput ? 'مفتاح Gemini محفوظ' : 'إعداد مفتاح Gemini'}
           </Button>
-          {messages.length > 0 && (
+          {conversations.length > 0 && (
             <Button
               variant="ghost"
               size="sm"
               rightIcon={<Trash2 size={15} />}
-              onClick={() => setMessages([])}
+              onClick={handleClearAllConversations}
             >
-              مسح المحادثة
+              حذف الكل
             </Button>
           )}
         </div>
       </div>
+
+      {/* Saved Conversations History Panel */}
+      {showHistory && (
+        <Card>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ fontWeight: 800, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <History size={16} color="var(--color-primary)" />
+                <span>سجل المحادثات السابقة ({conversations.length})</span>
+              </div>
+              {conversations.length > 0 && (
+                <Button variant="ghost" size="sm" rightIcon={<Trash2 size={14} />} onClick={handleClearAllConversations}>
+                  حذف كل السجل
+                </Button>
+              )}
+            </div>
+
+            {conversations.length === 0 ? (
+              <div style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)', padding: '12px 0' }}>
+                لا توجد محادثات محفوظة بعد.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '240px', overflowY: 'auto' }}>
+                {conversations.map((conv) => {
+                  const isActive = conv.id === activeConversationId;
+                  return (
+                    <div
+                      key={conv.id}
+                      onClick={() => handleSelectConversation(conv)}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        border: `1px solid ${isActive ? 'var(--color-primary)' : 'var(--color-border)'}`,
+                        backgroundColor: isActive ? 'rgba(23, 107, 103, 0.08)' : 'var(--color-bg-surface-secondary)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                        <MessageSquare size={15} color="var(--color-primary)" />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: '0.875rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {conv.title}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--color-text-secondary)' }}>
+                            {new Date(conv.updatedAt).toLocaleString('ar-DZ')} • {conv.messages.length} رسائل
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        title="حذف هذه المحادثة"
+                        onClick={(e) => handleDeleteConversation(conv.id, e)}
+                        style={{
+                          padding: '6px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--color-border)',
+                          backgroundColor: 'var(--color-bg-surface)',
+                          color: '#dc2626',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
 
       {/* Optional Gemini Key Box */}
       {(showKeyBox || needsKeyHint) && (
@@ -607,43 +832,73 @@ export const AiInsights: React.FC = () => {
               <div
                 className="ai-msg-enter"
                 style={{
-                  padding: '14px 16px',
-                  borderRadius: '12px',
-                  backgroundColor: 'var(--color-bg-surface-secondary)',
-                  border: '1px solid var(--color-border)',
+                  position: 'relative',
+                  overflow: 'hidden',
+                  padding: '16px 18px',
+                  borderRadius: '14px',
+                  background: 'linear-gradient(135deg, rgba(23,107,103,0.08) 0%, rgba(59,130,246,0.08) 50%, rgba(6,182,212,0.08) 100%)',
+                  border: '1px solid rgba(23,107,103,0.25)',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
+                  flexDirection: 'column',
                   gap: '12px',
                 }}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px',
-                    color: 'var(--color-primary)',
-                    fontSize: '0.875rem',
-                    fontWeight: 700,
-                  }}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      color: 'var(--color-primary)',
+                      fontSize: '0.9rem',
+                      fontWeight: 800,
+                    }}
+                  >
+                    <Loader2 size={18} className="animate-spin" />
+                    <span>جارٍ قراءة بيانات المدرسة وإعداد التحليل الذكي...</span>
+                  </div>
+
+                  {/* Siri / Gemini style animated Waves */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', height: '30px' }}>
+                    {[0, 0.14, 0.28, 0.42, 0.56, 0.35, 0.18, 0.08, 0.25].map((delay, i) => (
+                      <span
+                        key={i}
+                        className="ai-wave-bar"
+                        style={{ animationDelay: `${delay}s` }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Smooth glowing SVG wave */}
+                <svg
+                  className="ai-wave-svg"
+                  viewBox="0 0 600 40"
+                  preserveAspectRatio="none"
+                  style={{ width: '108%', height: '28px', display: 'block', marginRight: '-4%' }}
                 >
-                  <Loader2 size={18} className="animate-spin" />
-                  <span>جارٍ قراءة بيانات المدرسة وإعداد التحليل الذكي...</span>
-                </div>
-                <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
-                  {[0, 1, 2].map((dot) => (
-                    <span
-                      key={dot}
-                      style={{
-                        width: '7px',
-                        height: '7px',
-                        borderRadius: '50%',
-                        backgroundColor: 'var(--color-primary)',
-                        animation: `aiDotPulse 1.2s infinite ease-in-out ${dot * 0.2}s`,
-                      }}
-                    />
-                  ))}
-                </div>
+                  <defs>
+                    <linearGradient id="geminiWaveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stopColor="#06b6d4" stopOpacity="0.2" />
+                      <stop offset="35%" stopColor="#176B67" stopOpacity="0.85" />
+                      <stop offset="70%" stopColor="#3b82f6" stopOpacity="0.85" />
+                      <stop offset="100%" stopColor="#06b6d4" stopOpacity="0.2" />
+                    </linearGradient>
+                  </defs>
+                  <path
+                    d="M0,20 Q75,2 150,20 T300,20 T450,20 T600,20"
+                    fill="none"
+                    stroke="url(#geminiWaveGrad)"
+                    strokeWidth="2.5"
+                  />
+                  <path
+                    d="M0,22 Q75,38 150,22 T300,22 T450,22 T600,22"
+                    fill="none"
+                    stroke="url(#geminiWaveGrad)"
+                    strokeWidth="1.75"
+                    strokeOpacity="0.6"
+                  />
+                </svg>
               </div>
             )}
           </div>
