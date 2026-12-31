@@ -31,3 +31,4 @@ CREATE POLICY "Allow all operations on support_tickets"
   FOR ALL
   USING (true)
   WITH CHECK (true);
+

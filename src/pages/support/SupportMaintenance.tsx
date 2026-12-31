@@ -7,6 +7,8 @@ import {
   Loader2,
   RefreshCw,
   MessageSquare,
+  Trash2,
+  Sparkles,
 } from 'lucide-react';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
@@ -14,10 +16,54 @@ import { useSchool } from '../../contexts/SchoolContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
   createSupportTicket,
+  deleteSupportTicket,
   fetchSupportTickets,
   SupportTicket,
   TicketStatus,
 } from '../../services/supportService';
+
+const QUICK_SUGGESTIONS = [
+  {
+    id: 'split_group',
+    label: 'قم بفرز لي هذا الفوج',
+    category: 'تعديل بيانات',
+    priority: 'مهم',
+    title: 'طلب فرز فوج دراسي',
+    description: 'يرجى فرز التلاميذ في الفوج التالي (مثلاً فصل البنات عن الذكور أو تقسيم الفوج): [اكتب اسم الفوج هنا]',
+  },
+  {
+    id: 'remove_debtors',
+    label: 'أزل التلاميذ المدانين المتوقفين',
+    category: 'تعديل بيانات',
+    priority: 'مهم',
+    title: 'إزالة التلاميذ المدانين من الفوج',
+    description: 'يرجى إزالة / أرشفة التلاميذ المدانين (غير الخالصين) الذين لم يعودوا يحضرون في الفوج: [اكتب اسم الفوج هنا]',
+  },
+  {
+    id: 'fix_sessions',
+    label: 'تصحيح حصص أو دين تلميذ',
+    category: 'تعديل بيانات',
+    priority: 'عادي',
+    title: 'تصحيح رصيد الحصص أو الدين',
+    description: 'يرجى تعديل عدد الحصص أو المبلغ المتبقي للتلميذ: [اسم التلميذ] في فوج: [اسم الفوج]',
+  },
+  {
+    id: 'move_student',
+    label: 'نقل تلميذ لفوج آخر',
+    category: 'تعديل بيانات',
+    priority: 'عادي',
+    title: 'نقل تلميذ بين الأفواج',
+    description: 'يرجى نقل التلميذ: [اسم التلميذ] من فوج: [الفوج الحالي] إلى فوج: [الفوج الجديد]',
+  },
+  {
+    id: 'new_feature',
+    label: 'اقتراح ميزة أو تحسين جديد',
+    category: 'تحسين وتطوير',
+    priority: 'عادي',
+    title: 'اقتراح تحسين في النظام',
+    description: 'أقترح إضافة أو تحسين الميزة التالية لتسهيل العمل: [اكتب الفكرة هنا]',
+  },
+];
 
 const STATUS_META: Record<
   TicketStatus,
@@ -101,6 +147,19 @@ export const SupportMaintenance: React.FC = () => {
     }
   };
 
+  const handleApplySuggestion = (item: (typeof QUICK_SUGGESTIONS)[number]) => {
+    setCategory(item.category);
+    setPriority(item.priority);
+    setTitle(item.title);
+    setDescription(item.description);
+  };
+
+  const handleDeleteTicket = async (id: string) => {
+    await deleteSupportTicket(id);
+    setTickets((prev) => prev.filter((t) => t.id !== id));
+    success('تم حذف الطلب بنجاح.', 'تم الحذف');
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {/* Header */}
@@ -149,6 +208,27 @@ export const SupportMaintenance: React.FC = () => {
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--color-text-primary)' }}>
             إرسال طلب جديد للدعم أو التحسين
+          </div>
+
+          {/* Quick Suggestions */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Sparkles size={14} color="var(--color-primary)" />
+              <span>اقتراحات سريعة (اضغط لملء الطلب تلقائياً):</span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {QUICK_SUGGESTIONS.map((item) => (
+                <Button
+                  key={item.id}
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleApplySuggestion(item)}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </div>
           </div>
 
           <div
@@ -348,6 +428,24 @@ export const SupportMaintenance: React.FC = () => {
                         >
                           {st.label}
                         </span>
+                        <button
+                          type="button"
+                          title="حذف هذا الطلب"
+                          onClick={() => handleDeleteTicket(t.id)}
+                          style={{
+                            padding: '5px',
+                            borderRadius: '7px',
+                            border: '1px solid var(--color-border)',
+                            backgroundColor: 'var(--color-bg-surface)',
+                            color: '#dc2626',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
                       </div>
                     </div>
 
@@ -388,3 +486,4 @@ export const SupportMaintenance: React.FC = () => {
     </div>
   );
 };
+

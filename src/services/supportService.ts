@@ -160,3 +160,4 @@ export async function deleteSupportTicket(id: string): Promise<{ success: boolea
 
   return { success: true };
 }
+
