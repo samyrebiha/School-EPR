@@ -11,6 +11,7 @@ import {
   School,
   ChevronRight,
   ChevronLeft,
+  Sparkles,
 } from 'lucide-react';
 import { useSchool } from '../../contexts/SchoolContext';
 
@@ -52,6 +53,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'dashboard',
           label: 'الرئيسية',
           icon: <LayoutDashboard size={18} />,
+        },
+        {
+          id: 'ai_insights',
+          label: 'التحليل الذكي (النسخة التجريبية)',
+          icon: <Sparkles size={18} />,
         },
       ],
     },

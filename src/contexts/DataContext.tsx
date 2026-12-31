@@ -2408,10 +2408,18 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             latestRenewIdx !== -1 || ((std.totalSessions || 0) > 1 && !std.notes?.includes('حصة واحدة'));
           const isSingleSessionStudent =
             (hasSingleSessionLogs && !hasCourseSubscription) ||
-            (!!std.notes?.includes('حصة واحدة') && !hasCourseSubscription) ||
-            (std.totalSessions === 1 && !std.isExempt && !hasCourseSubscription);
+            (!!std.notes?.includes('حصة واحدة') && !hasCourseSubscription);
 
-          if (isSingleSessionStudent || (archiveInactive && !hasCycleSessions && attended === 0)) {
+          const hasPaidAny = cycleLogs.some(
+            (l) => l && (l.status === 'payment' || l.type === 'payment') && (l.amount || 0) > 0
+          );
+
+          const isUnpaidNeverPaidOrOneSession =
+            !std.isExempt &&
+            (isSingleSessionStudent ||
+              ((std.totalDebt || 0) > 0 && (!hasPaidAny || attended <= 1)));
+
+          if (archiveInactive && isUnpaidNeverPaidOrOneSession) {
             archivedCount++;
             return {
               ...std,

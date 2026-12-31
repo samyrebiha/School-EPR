@@ -5756,26 +5756,34 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
       >
         {(() => {
           const defaultTotal = activeCourse?.totalSessionsDefault && activeCourse.totalSessionsDefault > 0 ? activeCourse.totalSessionsDefault : 4;
-          let previewFinished = 0;
-          let previewCarried = 0;
+          let previewStaying = 0;
           let previewArchived = 0;
 
           enrolledList.forEach((std) => {
             const logs = std.attendanceLogs || [];
             const latestRenewIdx = logs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
-            const cycleLogs = latestRenewIdx === -1 ? logs : logs.slice(0, latestRenewIdx);
-            const hasCycleSessions = cycleLogs.some((l) => {
-              const st = l?.status || l?.type;
-              return st === 'present' || st === 'late' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session';
-            });
             const attended = std.attendedSessions || 0;
-            const total = std.totalSessions && std.totalSessions > 0 ? std.totalSessions : defaultTotal;
-            if (isStudentSingleSession(std) || (newMonthArchiveInactive && !hasCycleSessions && attended === 0)) {
+            const hasSingleSessionLogs = logs.some((l) => l && (l.status === 'single_session' || l.type === 'single_session'));
+            const hasCourseSubscription =
+              latestRenewIdx !== -1 || ((std.totalSessions || 0) > 1 && !std.notes?.includes('حصة واحدة'));
+            const isSingleSessionStudent =
+              (hasSingleSessionLogs && !hasCourseSubscription) ||
+              (!!std.notes?.includes('حصة واحدة') && !hasCourseSubscription);
+
+            const cycleLogs = latestRenewIdx === -1 ? logs : logs.slice(0, latestRenewIdx);
+            const hasPaidAny = cycleLogs.some(
+              (l) => l && (l.status === 'payment' || l.type === 'payment') && (l.amount || 0) > 0
+            );
+
+            const isUnpaidNeverPaidOrOneSession =
+              !std.isExempt &&
+              (isSingleSessionStudent ||
+                ((std.totalDebt || 0) > 0 && (!hasPaidAny || attended <= 1)));
+
+            if (newMonthArchiveInactive && isUnpaidNeverPaidOrOneSession) {
               previewArchived++;
-            } else if (attended >= total) {
-              previewFinished++;
             } else {
-              previewCarried++;
+              previewStaying++;
             }
           });
 
@@ -5801,16 +5809,13 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                   lineHeight: 1.6,
                 }}
               >
-                <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>ملخص ما سيحدث تلقائياً:</div>
+                <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>ماذا سيحدث في الشهر الجديد؟</div>
                 <div>
-                  • <strong>{previewFinished}</strong> تلميذ أنهوا حصصهم (4/4 أو أكثر): يبدأون من <strong>0/{defaultTotal}</strong> بحالة <strong>غير خالص</strong> (ما عدا المعفيين).
+                  • <strong>{previewStaying}</strong> تلميذ <strong>سيبقون في القائمة</strong> (المشتركون الخالصون والمعفيون): من أنهى حصصه يبدأ شهراً جديداً ({defaultTotal} حصص)، ومن بقيت له حصص تبقى له كما هي.
                 </div>
                 <div>
-                  • <strong>{previewCarried}</strong> تلميذ لديهم حصص متبقية (مثلاً 3/4): تُرحَّل حصصهم المتبقية فقط (مثلاً <strong>0/1 خالص</strong>) وتُقفل عند إكمالها للتجديد.
+                  • <strong>{previewArchived}</strong> تلميذ <strong>سيُخفَون إلى الأرشيف</strong> (القدامى الذين لم يخلصوا أبداً أو حضروا حصة واحدة فقط) دون حذف سجلاتهم، ويمكن إرجاعهم في أي وقت.
                 </div>
-                  <div>
-                    • <strong>{previewArchived}</strong> تلميذ (أصحاب الحصة الواحدة + المتوقفين): يُنقلون إلى تبويب <strong>الأرشيف</strong> دون حذف أي سجل، ويمكن إرجاعهم في أي وقت.
-                  </div>
               </div>
 
               <label
@@ -5830,7 +5835,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                   checked={newMonthArchiveInactive}
                   onChange={(e) => setNewMonthArchiveInactive(e.target.checked)}
                 />
-                <span>أرشفة التلاميذ المتوقفين (الذين لم يحضروا أي حصة) دون حذفهم</span>
+                <span>إخفاء القدامى (الذين لم يخلصوا أبداً أو حضروا حصة واحدة فقط) بنقلهم للأرشيف</span>
               </label>
             </div>
           );

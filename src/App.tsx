@@ -16,6 +16,7 @@ import { Schedule } from './pages/schedule/Schedule';
 import { Rooms } from './pages/rooms/Rooms';
 import { Attendance } from './pages/attendance/Attendance';
 import { Settings } from './pages/settings/Settings';
+import { AiInsights } from './pages/ai/AiInsights';
 
 function AppContent() {
   const [activePage, setActivePage] = useState<string>('dashboard');
@@ -69,6 +70,8 @@ function AppContent() {
         return <Attendance />;
       case 'cards_directory':
         return <Attendance initialViewMode="cards_directory" />;
+      case 'ai_insights':
+        return <AiInsights />;
       case 'settings':
         return <Settings />;
       default:
