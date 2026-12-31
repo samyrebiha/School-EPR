@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ChevronLeft,
   Sparkles,
+  Wrench,
 } from 'lucide-react';
 import { useSchool } from '../../contexts/SchoolContext';
 
@@ -58,6 +59,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'ai_insights',
           label: 'التحليل الذكي (النسخة التجريبية)',
           icon: <Sparkles size={18} />,
+        },
+        {
+          id: 'support_maintenance',
+          label: 'الدعم والصيانة',
+          icon: <Wrench size={18} />,
         },
       ],
     },

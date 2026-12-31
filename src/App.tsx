@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AuthProvider } from './contexts/AuthContext';
 import { SchoolProvider } from './contexts/SchoolContext';
 import { ToastProvider } from './contexts/ToastContext';
@@ -17,9 +17,35 @@ import { Rooms } from './pages/rooms/Rooms';
 import { Attendance } from './pages/attendance/Attendance';
 import { Settings } from './pages/settings/Settings';
 import { AiInsights } from './pages/ai/AiInsights';
+import { SupportMaintenance } from './pages/support/SupportMaintenance';
+import { DevImprovements } from './pages/support/DevImprovements';
+
+const checkIsSecretImprovementsRoute = () => {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.location.hash === '#dev-improvements-9x7k' ||
+    window.location.hash === '#/dev-improvements-9x7k' ||
+    window.location.pathname === '/dev-improvements-9x7k'
+  );
+};
 
 function AppContent() {
   const [activePage, setActivePage] = useState<string>('dashboard');
+  const [isSecretImprovements, setIsSecretImprovements] = useState<boolean>(checkIsSecretImprovementsRoute);
+
+  useEffect(() => {
+    const onRouteChange = () => setIsSecretImprovements(checkIsSecretImprovementsRoute());
+    window.addEventListener('hashchange', onRouteChange);
+    window.addEventListener('popstate', onRouteChange);
+    return () => {
+      window.removeEventListener('hashchange', onRouteChange);
+      window.removeEventListener('popstate', onRouteChange);
+    };
+  }, []);
+
+  if (isSecretImprovements) {
+    return <DevImprovements />;
+  }
 
   // Direct modal trigger states for Quick Actions
   const [openAddCourseModal, setOpenAddCourseModal] = useState(false);
@@ -72,6 +98,8 @@ function AppContent() {
         return <Attendance initialViewMode="cards_directory" />;
       case 'ai_insights':
         return <AiInsights />;
+      case 'support_maintenance':
+        return <SupportMaintenance />;
       case 'settings':
         return <Settings />;
       default:
