@@ -1871,63 +1871,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               const baseAttended = std.attendedSessions || 0;
               total = std.totalSessions || 5;
 
-              // 🔍 Detect skipped group session(s) between student's last session and today
+              // Auto-absence system disabled: do not auto-mark skipped group sessions as absent_counted
               const skippedAbsenceLogs: SessionAttendanceLog[] = [];
-              if (baseAttended >= 1) {
-                const stdLogs = std.attendanceLogs || [];
-                const renewIdx = stdLogs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
-                const activeCycleLogs = renewIdx === -1 ? stdLogs : stdLogs.slice(0, renewIdx);
-                const stdSessionDates = activeCycleLogs
-                  .filter((l) => {
-                    const st = l?.status || l?.type;
-                    return st === 'present' || st === 'late' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session';
-                  })
-                  .map((l) => l.date)
-                  .filter(Boolean)
-                  .sort();
 
-                const lastStdDate = stdSessionDates.length > 0 ? stdSessionDates[stdSessionDates.length - 1] : '';
-                if (lastStdDate && lastStdDate < todayStr) {
-                  // Find distinct dates in this group where other students had a session strictly between lastStdDate and todayStr
-                  const groupSessionDatesSet = new Set<string>();
-                  (c.enrolledList || []).forEach((other) => {
-                    if (other.id === std.id) return;
-                    (other.attendanceLogs || []).forEach((ol) => {
-                      if (!ol || !ol.date) return;
-                      const ost = ol.status || ol.type;
-                      if (
-                        (ost === 'present' || ost === 'late' || ost === 'absent_counted' || ost === 'single_session') &&
-                        ol.date > lastStdDate &&
-                        ol.date < todayStr
-                      ) {
-                        groupSessionDatesSet.add(ol.date);
-                      }
-                    });
-                  });
-
-                  const skippedDates = Array.from(groupSessionDatesSet)
-                    .filter((d) => !stdSessionDates.includes(d))
-                    .sort();
-
-                  skippedDates.forEach((skDate, idx) => {
-                    const absSessionNo = baseAttended + 1 + idx;
-                    const absId = `log-auto-abs-${Date.now()}-${idx}`;
-                    const absLog: SessionAttendanceLog = {
-                      id: absId,
-                      sessionNumber: absSessionNo,
-                      date: skDate,
-                      time: '00:00',
-                      status: 'absent_counted',
-                      type: 'absent_counted',
-                      notes: `غياب تلقائي لعدم حضور الحصة رقم ${absSessionNo}`,
-                    };
-                    skippedAbsenceLogs.push(absLog);
-                    autoMarkedAbsences.push({ sessionNumber: absSessionNo, date: skDate, logId: absId });
-                  });
-                }
-              }
-
-              attended = baseAttended + skippedAbsenceLogs.length + 1;
+              attended = baseAttended + 1;
 
               const now = new Date();
               const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
