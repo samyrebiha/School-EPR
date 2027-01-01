@@ -128,8 +128,7 @@ const SessionCircles: React.FC<{ student: Student; maxCourseSessions?: number }>
   const effectiveAttended = Math.max(attended, sessionLogs.length, hadAttendanceToday ? 1 : 0);
 
   const studentCycleProgress = Math.max(effectiveAttended, allCycleSessionLogs.length);
-  // Missed sessions entered explicitly by user (e.g. 1 or 2)
-  const missedGroupSessions = student.missedGroupSessions || 0;
+  const missedGroupSessions = 0;
 
   const excusedLogs = currentCycleRawLogs.filter((l) => l.status === 'absent_uncounted');
   const absentCounted = sessionLogs.filter((l) => l.status === 'absent_counted').length;
@@ -140,20 +139,6 @@ const SessionCircles: React.FC<{ student: Student; maxCourseSessions?: number }>
   const slotsCount = Math.max(total, consumedCount);
 
   const circles = [];
-
-  // 1. Missed Group Sessions (pre-enrollment / late join - displayed with amber dashed styling)
-  for (let m = 0; m < missedGroupSessions; m++) {
-    circles.push({
-      type: 'missed_group',
-      icon: '⚠️',
-      tooltip: `حصة ${m + 1} للفوج: فائتة (التحاق متأخر بالفوج - فاتته ${missedGroupSessions === 1 ? 'حصة واحدة' : missedGroupSessions === 2 ? 'حصتان' : `${missedGroupSessions} حصص`})`,
-      bgColor: '#fffbeb',
-      borderColor: '#f59e0b',
-      textColor: '#b45309',
-      boxShadow: '0 1px 3px rgba(245, 158, 11, 0.25)',
-      isDashed: true,
-    });
-  }
 
   // 2. Student's own quota slots
   for (let i = 0; i < slotsCount; i++) {
@@ -259,26 +244,6 @@ const SessionCircles: React.FC<{ student: Student; maxCourseSessions?: number }>
         >
           {effectiveAttended} / {total} حصص
         </span>
-
-        {missedGroupSessions > 0 && (
-          <span
-            style={{
-              padding: '1px 6px',
-              borderRadius: 'var(--radius-sm)',
-              backgroundColor: '#fffbeb',
-              color: '#b45309',
-              border: '1px solid #fde68a',
-              fontSize: '0.6875rem',
-              fontWeight: 700,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '3px',
-            }}
-            title={`فاتت التلميذ ${missedGroupSessions} ${missedGroupSessions === 1 ? 'حصة' : missedGroupSessions === 2 ? 'حصتين' : 'حصص'} من انطلاق دروس الفوج`}
-          >
-            ⚠️ فاتت {missedGroupSessions} {missedGroupSessions === 1 ? 'حصة' : missedGroupSessions === 2 ? 'حصتين' : 'حصص'}
-          </span>
-        )}
 
         {singleSessionCount > 0 && (
           <span
@@ -1011,7 +976,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
     const newPrice = Number(editStdPrice) || 0;
     const currentPaid = studentToEdit.totalPaid || 0;
     const newDebt = editStdIsExempt ? 0 : Math.max(0, newPrice - currentPaid);
-    const missedCount = editHasMissedSessions ? Math.max(0, parseInt(editStdMissedSessions, 10) || 0) : 0;
+    const missedCount = 0;
 
     const updated: Student = {
       ...studentToEdit,
@@ -1241,7 +1206,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
       attendedSessions: enrollMarkPresentToday ? 1 : 0,
       isExempt: isExempt,
       exemptionReason: isExempt ? 'معفى من تسديد مبلغ الدورة' : undefined,
-      missedGroupSessions: missedVal,
+      missedGroupSessions: 0,
       attendanceLogs: initialAttendanceLogs,
       status: 'active',
       registrationDate: todayStr,
@@ -2819,7 +2784,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
         const isAttendedToday = isStudentAttendedToday(std);
         const isAbsentToday = isStudentAbsentToday(std);
         const isExceeded = attended > total;
-        const missedGroupSessions = std.missedGroupSessions || 0;
+        const missedGroupSessions = 0;
 
         // Visual session boxes
         const boxesCount = Math.max(total, attended);
@@ -4534,7 +4499,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                         return s === 'present' || s === 'absent_counted' || s === 'absent_uncounted' || s === 'single_session';
                       }).length
                     );
-                    const missedGroupSessions = std.missedGroupSessions || 0;
+                    const missedGroupSessions = 0;
 
                     const isAttendedToday = isStudentAttendedToday(std);
                     const todayLog = (std.attendanceLogs || []).find(
@@ -4615,25 +4580,6 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                                     title={`درس التلميذ ${singleSessionCount} حصص بنظام الحصة`}
                                   >
                                     نظام الحصة ({singleSessionCount})
-                                  </span>
-                                )}
-                                {missedGroupSessions > 0 && (
-                                  <span
-                                    style={{
-                                      fontSize: '0.6875rem',
-                                      padding: '1px 5px',
-                                      borderRadius: '4px',
-                                      backgroundColor: '#fffbeb',
-                                      color: '#b45309',
-                                      border: '1px solid #fde68a',
-                                      fontWeight: 700,
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '3px',
-                                    }}
-                                    title={`التحق بعد بداية الفوج - فاتت التلميذ ${missedGroupSessions} حصص من البرنامج`}
-                                  >
-                                    ⚠️ فاتت {missedGroupSessions} {missedGroupSessions === 1 ? 'حصة' : missedGroupSessions === 2 ? 'حصتان' : `${missedGroupSessions} حصص`}
                                   </span>
                                 )}
                                 {isAttendedToday && (
@@ -5205,7 +5151,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                     return s === 'present' || s === 'absent_counted' || s === 'absent_uncounted' || s === 'single_session';
                   }).length
                 );
-                const missedGroupSessions = std.missedGroupSessions || 0;
+                const missedGroupSessions = 0;
 
                 const isAttendedToday = isStudentAttendedToday(std);
                 const todayLog = (std.attendanceLogs || []).find(
@@ -5284,25 +5230,6 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                                 title={`درس التلميذ ${singleSessionCount} حصص بنظام الحصة`}
                               >
                                 نظام الحصة ({singleSessionCount})
-                              </span>
-                            )}
-                            {missedGroupSessions > 0 && (
-                              <span
-                                style={{
-                                  fontSize: '0.6875rem',
-                                  padding: '1px 5px',
-                                  borderRadius: '4px',
-                                  backgroundColor: '#fffbeb',
-                                  color: '#b45309',
-                                  border: '1px solid #fde68a',
-                                  fontWeight: 700,
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '3px',
-                                }}
-                                title={`التحق بعد بداية الفوج - فاتت التلميذ ${missedGroupSessions} حصص من البرنامج`}
-                              >
-                                ⚠️ فاتت {missedGroupSessions} {missedGroupSessions === 1 ? 'حصة' : missedGroupSessions === 2 ? 'حصتان' : `${missedGroupSessions} حصص`}
                               </span>
                             )}
                             {isAttendedToday && (
@@ -6253,115 +6180,6 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
             <HeartHandshake size={20} color={editStdIsExempt ? '#d97706' : 'var(--color-text-muted)'} />
           </div>
 
-          {/* Late enrollment / Missed sessions option (خيار التحاق متأخر وفاتته حصص) */}
-          <div
-            style={{
-              padding: '12px 14px',
-              backgroundColor: editHasMissedSessions ? '#fffbeb' : 'var(--color-bg-app)',
-              border: editHasMissedSessions ? '1.5px solid #f59e0b' : '1px solid var(--color-border)',
-              borderRadius: 'var(--radius-md)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '10px',
-              transition: 'all 0.2s ease',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '10px',
-                cursor: 'pointer',
-              }}
-              onClick={() => setEditHasMissedSessions(!editHasMissedSessions)}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <input
-                  type="checkbox"
-                  id="editHasMissedSessions"
-                  checked={editHasMissedSessions}
-                  onChange={(e) => setEditHasMissedSessions(e.target.checked)}
-                  style={{ width: '18px', height: '18px', accentColor: '#d97706', cursor: 'pointer' }}
-                />
-                <div>
-                  <label
-                    htmlFor="editHasMissedSessions"
-                    style={{
-                      cursor: 'pointer',
-                      fontSize: '0.875rem',
-                      fontWeight: 700,
-                      color: editHasMissedSessions ? '#92400e' : 'var(--color-text-primary)',
-                      display: 'block',
-                    }}
-                  >
-                    التحاق متأخر بالفوج (فاتته حصة أو أكثر)
-                  </label>
-                  <div style={{ fontSize: '0.75rem', color: editHasMissedSessions ? '#b45309' : 'var(--color-text-muted)', marginTop: '2px' }}>
-                    تحديد أو تعديل عدد الحصص التي فاتت التلميذ قبل التحاقه بالفوج
-                  </div>
-                </div>
-              </div>
-              <span
-                style={{
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  padding: '3px 8px',
-                  borderRadius: '4px',
-                  backgroundColor: editHasMissedSessions ? '#fef3c7' : 'var(--color-bg-surface-secondary)',
-                  color: editHasMissedSessions ? '#92400e' : 'var(--color-text-secondary)',
-                  border: editHasMissedSessions ? '1px solid #fde68a' : 'none',
-                }}
-              >
-                ⚠️ حصص فائتة
-              </span>
-            </div>
-
-            {editHasMissedSessions && (
-              <div
-                style={{
-                  paddingTop: '10px',
-                  borderTop: '1px dashed #fde68a',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{ width: '150px' }}>
-                    <Input
-                      label="عدد الحصص الفائتة"
-                      type="number"
-                      min="1"
-                      max="20"
-                      value={editStdMissedSessions}
-                      onChange={(e) => setEditStdMissedSessions(e.target.value)}
-                      placeholder="1 أو 2..."
-                      required={editHasMissedSessions}
-                    />
-                  </div>
-                  <div style={{ flex: 1, fontSize: '0.75rem', color: '#92400e', lineHeight: 1.5 }}>
-                    اكتب يدوياً كم حصة فاتت هذا التلميذ قبل التحاقه بالفوج (مثلاً: 1 حصة أو 2 حصتين).
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    padding: '8px 12px',
-                    backgroundColor: '#fef3c7',
-                    border: '1px solid #fde68a',
-                    borderRadius: 'var(--radius-sm)',
-                    fontSize: '0.75rem',
-                    color: '#92400e',
-                    lineHeight: 1.5,
-                  }}
-                >
-                  💡 <strong>توضيح هام:</strong> الحصص الفائتة لا تخصم من رصيد حصص التلميذ المدفوعة، بل تظهر كدوائر تنبيهية صفراء ⚠️ في جدول المتابعة وتُدرج كملاحظة توضيحية للأستاذ في كشف الحضور.
-                </div>
-              </div>
-            )}
-          </div>
-
           <Input
             label="ملاحظات إضافية (اختياري)"
             value={editStdNotes}
@@ -6696,124 +6514,6 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                     onChange={(e) => setEnrollStdPaidAmount(e.target.value)}
                     required
                   />
-                )}
-              </div>
-
-              {/* Late enrollment / Missed sessions option (خيار التحاق متأخر وفاتته حصص - تعرف تلقائي) */}
-              <div
-                style={{
-                  padding: '12px 14px',
-                  backgroundColor: enrollHasMissedSessions ? '#fffbeb' : 'var(--color-bg-app)',
-                  border: enrollHasMissedSessions ? '1.5px solid #f59e0b' : '1px solid var(--color-border)',
-                  borderRadius: 'var(--radius-md)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px',
-                  transition: 'all 0.2s ease',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px',
-                    cursor: 'pointer',
-                  }}
-                  onClick={() => setEnrollHasMissedSessions(!enrollHasMissedSessions)}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input
-                      type="checkbox"
-                      id="enrollHasMissedSessions"
-                      checked={enrollHasMissedSessions}
-                      onChange={(e) => setEnrollHasMissedSessions(e.target.checked)}
-                      style={{ width: '18px', height: '18px', accentColor: '#d97706', cursor: 'pointer' }}
-                    />
-                    <div>
-                      <label
-                        htmlFor="enrollHasMissedSessions"
-                        style={{
-                          cursor: 'pointer',
-                          fontSize: '0.875rem',
-                          fontWeight: 700,
-                          color: enrollHasMissedSessions ? '#92400e' : 'var(--color-text-primary)',
-                          display: 'block',
-                        }}
-                      >
-                        التحاق متأخر بالفوج (فاتته حصة أو أكثر)
-                      </label>
-                      <div style={{ fontSize: '0.75rem', color: enrollHasMissedSessions ? '#b45309' : 'var(--color-text-muted)', marginTop: '2px' }}>
-                        {activeCourse && (
-                          <span>
-                            التعرف التلقائي: الفوج حالياً في <strong>الحصة {calculateCurrentGroupSession(activeCourse)}</strong> (المعادلة: الحصة {calculateCurrentGroupSession(activeCourse)} - 1 = {calculateAutoMissedSessions(activeCourse)} حصص فائتة)
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    style={{
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                      padding: '3px 8px',
-                      borderRadius: '4px',
-                      backgroundColor: enrollHasMissedSessions ? '#fef3c7' : 'var(--color-bg-surface-secondary)',
-                      color: enrollHasMissedSessions ? '#92400e' : 'var(--color-text-secondary)',
-                      border: enrollHasMissedSessions ? '1px solid #fde68a' : 'none',
-                    }}
-                  >
-                    ⚠️ حصص فائتة
-                  </span>
-                </div>
-
-                {enrollHasMissedSessions && (
-                  <div
-                    style={{
-                      paddingTop: '10px',
-                      borderTop: '1px dashed #fde68a',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '8px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                      <div style={{ width: '150px' }}>
-                        <Input
-                          label="عدد الحصص الفائتة"
-                          type="number"
-                          min="1"
-                          max="20"
-                          value={enrollStdMissedSessions}
-                          onChange={(e) => setEnrollStdMissedSessions(e.target.value)}
-                          placeholder="1 أو 2..."
-                          required={enrollHasMissedSessions}
-                        />
-                      </div>
-                      <div style={{ flex: 1, fontSize: '0.75rem', color: '#92400e', lineHeight: 1.5 }}>
-                        {activeCourse && (
-                          <div style={{ fontWeight: 700, marginBottom: '2px' }}>
-                            ℹ️ محسوبة تلقائياً: الفوج وصل للحصة {calculateCurrentGroupSession(activeCourse)}، وفاتته {calculateAutoMissedSessions(activeCourse)} حصة.
-                          </div>
-                        )}
-                        يمكنك تعديل عدد الحصص الفائتة يدوياً إن لزم الأمر.
-                      </div>
-                    </div>
-
-                    <div
-                      style={{
-                        padding: '8px 12px',
-                        backgroundColor: '#fef3c7',
-                        border: '1px solid #fde68a',
-                        borderRadius: 'var(--radius-sm)',
-                        fontSize: '0.75rem',
-                        color: '#92400e',
-                        lineHeight: 1.5,
-                      }}
-                    >
-                      💡 <strong>توضيح كشف الحضور:</strong> الحصص الفائتة لا تخصم أبداً من رصيد حصص التلميذ المدفوعة (يحتفظ بكامل باقته {enrollStdTotalSessions || 4} حصص للمستقبل)، بل تظهر كخلايا فارغة في كشف الحضور الكلاسيكي لتوضيح أنه التحق متأخراً عن الفوج.
-                    </div>
-                  </div>
                 )}
               </div>
 

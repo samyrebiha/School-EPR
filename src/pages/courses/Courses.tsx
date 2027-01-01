@@ -598,7 +598,7 @@ export const Courses: React.FC<CoursesProps> = ({
       attendedSessions: 0,
       isExempt: isExempt,
       exemptionReason: isExempt ? 'معفى من تسديد مبلغ الدورة' : undefined,
-      missedGroupSessions: autoMissedSessions,
+      missedGroupSessions: 0,
       attendanceLogs: [],
       status: 'active',
       registrationDate: new Date().toISOString().split('T')[0],
