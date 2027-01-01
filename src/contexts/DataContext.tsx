@@ -103,6 +103,19 @@ export interface DataContextType {
     errorMessage?: string;
     errorTitle?: string;
   };
+  setStudentSessionCount: (
+    courseId: string,
+    studentId: string,
+    targetCount: number
+  ) => {
+    studentName: string;
+    attended: number;
+    total: number;
+    blocked?: boolean;
+    blockReason?: 'debt_second_session' | 'sessions_exceeded';
+    errorMessage?: string;
+    errorTitle?: string;
+  };
   cancelTodayCourseSession: (courseId: string) => {
     cancelledCount: number;
     courseTitle: string;
@@ -2237,6 +2250,119 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   /**
+   * Sets a student's attended session count directly by clicking on a session circle (1..4).
+   */
+  const setStudentSessionCount = (
+    courseId: string,
+    studentId: string,
+    targetCount: number
+  ) => {
+    const targetCourse = courses.find((c) => c.id === courseId);
+    const existingStudent = targetCourse?.enrolledList?.find((s) => s.id === studentId);
+    if (!targetCourse || !existingStudent) {
+      return {
+        studentName: '',
+        attended: 0,
+        total: 4,
+        blocked: true,
+        errorTitle: 'خطأ',
+        errorMessage: 'تعذر العثور على التلميذ.',
+      };
+    }
+
+    const total = existingStudent.totalSessions && existingStudent.totalSessions > 0 ? existingStudent.totalSessions : 4;
+    const clampedTarget = Math.max(0, Math.min(total, targetCount));
+    const currentAttended = existingStudent.attendedSessions || 0;
+    const totalDebt = existingStudent.totalDebt || 0;
+    const hasDebt = !existingStudent.isExempt && totalDebt > 0;
+
+    if (clampedTarget > currentAttended && hasDebt && clampedTarget > 2) {
+      return {
+        studentName: existingStudent.fullName,
+        attended: currentAttended,
+        total,
+        blocked: true,
+        blockReason: 'debt_second_session' as const,
+        errorTitle: 'ممنوع التسجيل - مستحقات مالية غير مسددة',
+        errorMessage: `لا يمكن تسجيل الحصة ${clampedTarget} للتلميذ "${existingStudent.fullName}" لوجود دين غير مسدد (${totalDebt.toLocaleString('fr-DZ')} دج). يُسمح بدراسة حصتين فقط بالدين!`,
+      };
+    }
+
+    markLocalWrite();
+    let courseToSync: Course | null = null;
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0];
+    const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+    setCourses((prev) =>
+      prev.map((c) => {
+        if (c.id !== courseId) return c;
+        const updatedList = (c.enrolledList || []).map((std) => {
+          if (std.id !== studentId) return std;
+          const allLogs = std.attendanceLogs || [];
+          const renewIdx = allLogs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
+          const cycleLogs = renewIdx === -1 ? allLogs : allLogs.slice(0, renewIdx);
+          const olderLogs = renewIdx === -1 ? [] : allLogs.slice(renewIdx);
+
+          let nextCycleLogs = [...cycleLogs];
+          if (clampedTarget > currentAttended) {
+            const diff = clampedTarget - currentAttended;
+            const addedLogs: SessionAttendanceLog[] = [];
+            for (let k = 0; k < diff; k++) {
+              addedLogs.unshift({
+                id: `log-manual-${Date.now()}-${k}`,
+                sessionNumber: currentAttended + k + 1,
+                date: todayStr,
+                time: timeStr,
+                status: 'present',
+                type: 'present',
+                method: 'manual',
+                notes: `تحديد الحصة رقم ${currentAttended + k + 1} يدوياً`,
+              });
+            }
+            nextCycleLogs = [...addedLogs, ...nextCycleLogs];
+          } else if (clampedTarget < currentAttended) {
+            let toRemove = currentAttended - clampedTarget;
+            nextCycleLogs = nextCycleLogs.filter((l) => {
+              const st = l?.status || l?.type;
+              const isQuotaLog = st === 'present' || st === 'late' || st === 'absent_counted' || st === 'single_session';
+              if (toRemove > 0 && isQuotaLog) {
+                toRemove--;
+                return false;
+              }
+              return true;
+            });
+          }
+
+          return {
+            ...std,
+            attendedSessions: clampedTarget,
+            attendanceLogs: [...nextCycleLogs, ...olderLogs],
+          };
+        });
+
+        const updatedCourse: Course = {
+          ...c,
+          schoolId: c.schoolId || currentSchool.id,
+          enrolledList: updatedList,
+        };
+        courseToSync = updatedCourse;
+        return updatedCourse;
+      })
+    );
+
+    if (courseToSync) {
+      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id);
+    }
+
+    return {
+      studentName: existingStudent.fullName,
+      attended: clampedTarget,
+      total,
+    };
+  };
+
+  /**
    * Cancels today's session for a specific course (e.g. Teacher Absent).
    * Removes ONLY today's attendance/absence logs for students in this group ONLY,
    * and restores their attendedSessions quota.
@@ -3647,6 +3773,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         incrementStudentSession,
         convertAutoAbsenceToPresent,
         setStudentTodayAttendanceStatus,
+        setStudentSessionCount,
         cancelTodayCourseSession,
         startNewCourseMonth,
         toggleStudentArchiveStatus,

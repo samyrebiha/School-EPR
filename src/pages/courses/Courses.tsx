@@ -196,7 +196,7 @@ export const Courses: React.FC<CoursesProps> = ({
   const [editTeacherId, setEditTeacherId] = useState('');
   const [editMonthlyPrice, setEditMonthlyPrice] = useState('2000');
   const [editMaxStudents, setEditMaxStudents] = useState('25');
-  const [editTotalSessionsDefault, setEditTotalSessionsDefault] = useState('5');
+  const [editTotalSessionsDefault, setEditTotalSessionsDefault] = useState('4');
   const [editRoomName, setEditRoomName] = useState('');
   const [editSelectedDays, setEditSelectedDays] = useState<string[]>([]);
   const [editScheduleTime, setEditScheduleTime] = useState('');
@@ -210,7 +210,7 @@ export const Courses: React.FC<CoursesProps> = ({
     setEditTeacherId(course.teacherId || (teachers[0]?.id || ''));
     setEditMonthlyPrice(String(course.monthlyPrice || 2000));
     setEditMaxStudents(String(course.maxStudents || 25));
-    setEditTotalSessionsDefault(String(course.totalSessionsDefault || 5));
+    setEditTotalSessionsDefault('4');
     setEditRoomName(course.roomName || (classrooms[0]?.name || ''));
     setEditSelectedDays(course.scheduleDays || []);
     setEditScheduleTime(course.scheduleTime || '');
@@ -231,7 +231,7 @@ export const Courses: React.FC<CoursesProps> = ({
       teacherName: teacherObj ? teacherObj.fullName : courseToEdit.teacherName,
       monthlyPrice: Number(editMonthlyPrice) || courseToEdit.monthlyPrice,
       maxStudents: Number(editMaxStudents) || courseToEdit.maxStudents,
-      totalSessionsDefault: Number(editTotalSessionsDefault) || courseToEdit.totalSessionsDefault,
+      totalSessionsDefault: 4,
       roomName: editRoomName,
       scheduleDays: editSelectedDays,
       scheduleTime: editScheduleTime,
@@ -304,7 +304,7 @@ export const Courses: React.FC<CoursesProps> = ({
   const [academicLevel, setAcademicLevel] = useState(DEFAULT_ACADEMIC_LEVEL);
   const [monthlyPrice, setMonthlyPrice] = useState('2000');
   const [maxStudents, setMaxStudents] = useState('25');
-  const [totalSessionsDefault, setTotalSessionsDefault] = useState('5');
+  const [totalSessionsDefault, setTotalSessionsDefault] = useState('4');
   const [roomName, setRoomName] = useState(classrooms[0]?.name || '');
   const [selectedDays, setSelectedDays] = useState<string[]>(['السبت', 'الثلاثاء']);
   const [dayTimeSlots, setDayTimeSlots] = useState<Record<string, { start: string; end: string }>>({
@@ -455,7 +455,7 @@ export const Courses: React.FC<CoursesProps> = ({
       teacherName: teacher.fullName,
       monthlyPrice: Number(monthlyPrice) || 2000,
       maxStudents: Number(maxStudents) || 25,
-      totalSessionsDefault: Number(totalSessionsDefault) || 5,
+      totalSessionsDefault: 4,
       enrolledStudents: 0,
       roomName: roomName || (classrooms[0]?.name || 'قاعة تدريس'),
       scheduleDays: selectedDays,
@@ -482,11 +482,11 @@ export const Courses: React.FC<CoursesProps> = ({
   const handleOpenEnrollModal = (course: Course) => {
     setCourseForEnroll(course);
     setPaidAmount('0');
-    setStudentTotalSessions(String(course.totalSessionsDefault || 5));
+    setStudentTotalSessions('4');
     setStdIsExempt(false);
 
     // Calculate single session rates for this course
-    const defaultTotal = course.totalSessionsDefault || 5;
+    const defaultTotal = 4;
     const coursePrice = course.monthlyPrice || 1500;
     const defSessionPrice = Math.round(coursePrice / (defaultTotal > 0 ? defaultTotal : 5));
 
@@ -827,19 +827,12 @@ export const Courses: React.FC<CoursesProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-3 md:grid-cols-1 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-1 gap-4">
             <Input
               label="المقاعد المتاحة"
               type="number"
               value={maxStudents}
               onChange={(e) => setMaxStudents(e.target.value)}
-              required
-            />
-            <Input
-              label="عدد الحصص (مثال: 5)"
-              type="number"
-              value={totalSessionsDefault}
-              onChange={(e) => setTotalSessionsDefault(e.target.value)}
               required
             />
             <Select
@@ -1564,14 +1557,7 @@ export const Courses: React.FC<CoursesProps> = ({
                 <HeartHandshake size={20} color={stdIsExempt ? '#d97706' : 'var(--color-text-muted)'} />
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-1 gap-4">
-                <Input
-                  label="إجمالي عدد الحصص المقررة"
-                  type="number"
-                  value={studentTotalSessions}
-                  onChange={(e) => setStudentTotalSessions(e.target.value)}
-                  required
-                />
+              <div className="grid grid-cols-1 gap-4">
                 {stdIsExempt ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     <label style={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-text-secondary)' }}>
@@ -1712,13 +1698,6 @@ export const Courses: React.FC<CoursesProps> = ({
               type="number"
               value={editMaxStudents}
               onChange={(e) => setEditMaxStudents(e.target.value)}
-              required
-            />
-            <Input
-              label="عدد الحصص المقررة"
-              type="number"
-              value={editTotalSessionsDefault}
-              onChange={(e) => setEditTotalSessionsDefault(e.target.value)}
               required
             />
             <Select

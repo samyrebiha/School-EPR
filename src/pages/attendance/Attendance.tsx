@@ -64,9 +64,14 @@ import { CourseSelect } from './CourseSelect';
  * - Orange: Absent Uncounted (excused)
  * - Gray dashed: Remaining session
  */
-const SessionCircles: React.FC<{ student: Student; maxCourseSessions?: number }> = ({
+const SessionCircles: React.FC<{
+  student: Student;
+  maxCourseSessions?: number;
+  onSelectSession?: (targetCount: number) => void;
+}> = ({
   student,
   maxCourseSessions = 0,
+  onSelectSession,
 }) => {
   const total = student.totalSessions && student.totalSessions > 0 ? student.totalSessions : 4;
   const attended = student.attendedSessions || 0;
@@ -206,31 +211,50 @@ const SessionCircles: React.FC<{ student: Student; maxCourseSessions?: number }>
     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
       {/* Visual Circles Row */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-        {circles.map((c, idx) => (
-          <div
-            key={idx}
-            title={c.tooltip}
-            style={{
-              width: '26px',
-              height: '26px',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '0.6875rem',
-              fontWeight: 700,
-              backgroundColor: c.bgColor,
-              color: c.textColor,
-              border: c.isDashed ? `2px dashed ${c.borderColor}` : `2px solid ${c.borderColor}`,
-              boxShadow: c.boxShadow,
-              cursor: 'default',
-              userSelect: 'none',
-              flexShrink: 0,
-            }}
-          >
-            {c.icon}
-          </div>
-        ))}
+        {circles.map((c, idx) => {
+          const sessionNumber = idx + 1;
+          const isInteractive = Boolean(onSelectSession) && student.status !== 'inactive';
+          return (
+            <button
+              key={idx}
+              type="button"
+              disabled={!isInteractive}
+              onClick={() => {
+                if (!onSelectSession || !isInteractive) return;
+                const nextCount = sessionNumber === effectiveAttended ? sessionNumber - 1 : sessionNumber;
+                onSelectSession(nextCount);
+              }}
+              title={
+                isInteractive
+                  ? sessionNumber === effectiveAttended
+                    ? `التراجع من الحصة ${sessionNumber} إلى ${sessionNumber - 1}`
+                    : `اختيار الحصة رقم ${sessionNumber}`
+                  : c.tooltip
+              }
+              style={{
+                width: '28px',
+                height: '28px',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                backgroundColor: c.bgColor,
+                color: c.textColor,
+                border: c.isDashed ? `2px dashed ${c.borderColor}` : `2px solid ${c.borderColor}`,
+                boxShadow: c.boxShadow,
+                cursor: isInteractive ? 'pointer' : 'default',
+                userSelect: 'none',
+                flexShrink: 0,
+                padding: 0,
+                transition: 'transform 0.12s ease',
+              }}
+            >
+              {c.icon || sessionNumber}
+            </button>
+          );
+        })}
       </div>
 
       {/* Numerical Counter & Status Badges */}
@@ -484,6 +508,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
     incrementStudentSession,
     convertAutoAbsenceToPresent,
     setStudentTodayAttendanceStatus,
+    setStudentSessionCount,
     cancelTodayCourseSession,
     startNewCourseMonth,
     toggleStudentArchiveStatus,
@@ -943,7 +968,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
   const [editStdPhone, setEditStdPhone] = useState('');
   const [editStdParentPhone, setEditStdParentPhone] = useState('');
   const [editStdPrice, setEditStdPrice] = useState('0');
-  const [editStdTotalSessions, setEditStdTotalSessions] = useState('5');
+  const [editStdTotalSessions, setEditStdTotalSessions] = useState('4');
   const [editStdAttendedSessions, setEditStdAttendedSessions] = useState('0');
   const [editStdIsExempt, setEditStdIsExempt] = useState(false);
   const [editHasMissedSessions, setEditHasMissedSessions] = useState(false);
@@ -960,7 +985,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
       ? student.coursePrice
       : ((student.totalPaid || 0) + (student.totalDebt || 0)) || activeCourse?.monthlyPrice || 0;
     setEditStdPrice(String(initialPrice));
-    setEditStdTotalSessions(String(student.totalSessions || 5));
+    setEditStdTotalSessions('4');
     setEditStdAttendedSessions(String(student.attendedSessions || 0));
     setEditStdIsExempt(!!student.isExempt);
     const initialMissed = student.missedGroupSessions || 0;
@@ -988,7 +1013,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
       academicLevel: studentToEdit.academicLevel || activeCourse?.academicLevel || '',
       coursePrice: newPrice,
       totalDebt: newDebt,
-      totalSessions: Number(editStdTotalSessions) || studentToEdit.totalSessions || 5,
+      totalSessions: 4,
       attendedSessions: Number(editStdAttendedSessions) || studentToEdit.attendedSessions || 0,
       isExempt: editStdIsExempt,
       exemptionReason: editStdIsExempt ? 'معفى من تسديد مبلغ الدورة' : undefined,
@@ -1168,7 +1193,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
 
     const isExempt = enrollStdIsExempt;
     const paidVal = isExempt ? 0 : (Number(enrollStdPaidAmount) || 0);
-    const sessionsTotal = Number(enrollStdTotalSessions) || (activeCourse.totalSessionsDefault || 4);
+    const sessionsTotal = 4;
     const remainingVal = isExempt ? 0 : Math.max(0, (activeCourse.monthlyPrice || 0) - paidVal);
     const studentId = `std-${Date.now()}`;
     const todayStr = new Date().toISOString().split('T')[0];
@@ -1677,21 +1702,94 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
     }
   };
 
+  // Teacher Attendance state per course (works once per day, undoable via teacher absence)
+  const [teacherAttTick, setTeacherAttTick] = useState(0);
+  const teacherAttInfo = useMemo(() => {
+    if (!activeCourse) return { dates: [] as string[], count: 0, isPresentToday: false };
+    try {
+      const raw = localStorage.getItem(`course_teacher_att_${activeCourse.id}`);
+      if (!raw) return { dates: [] as string[], count: 0, isPresentToday: false };
+      const parsed = JSON.parse(raw);
+      const dates: string[] = Array.isArray(parsed?.dates) ? parsed.dates : [];
+      const count: number = typeof parsed?.count === 'number' ? parsed.count : dates.length;
+      return {
+        dates,
+        count,
+        isPresentToday: dates.includes(todayDateStr),
+      };
+    } catch {
+      return { dates: [] as string[], count: 0, isPresentToday: false };
+    }
+  }, [activeCourse?.id, todayDateStr, teacherAttTick]);
+
+  const handleMarkTeacherPresentToday = () => {
+    if (!activeCourse) return;
+    if (teacherAttInfo.isPresentToday) {
+      warning(`تم تسجيل حضور الأستاذ لهذا اليوم بالفعل في فوج "${activeCourse.title}".`, 'حضور الأستاذ مسجل');
+      return;
+    }
+    const nextDates = [...teacherAttInfo.dates, todayDateStr];
+    const nextCount = teacherAttInfo.count + 1;
+    try {
+      localStorage.setItem(
+        `course_teacher_att_${activeCourse.id}`,
+        JSON.stringify({ dates: nextDates, count: nextCount })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    setTeacherAttTick((t) => t + 1);
+    success(
+      `تم تسجيل حضور الأستاذ "${activeCourse.teacherName}" اليوم (${todayDateStr}) — حصة الأستاذ رقم ${nextCount}.`,
+      'تم تسجيل حضور الأستاذ'
+    );
+  };
+
+  const handleSelectStudentSession = (student: Student, targetCount: number) => {
+    if (!activeCourse) return;
+    const res = setStudentSessionCount(activeCourse.id, student.id, targetCount);
+    if (res.blocked) {
+      warning(res.errorMessage || 'تعذر تحديث الحصة.', res.errorTitle || 'تنبيه');
+      return;
+    }
+    success(
+      `تم تحديث حصة "${res.studentName}" إلى (${res.attended}/${res.total}).`,
+      'تحديث الحصة'
+    );
+  };
+
   // Cancel today's session for this group only (e.g., Teacher Absent)
   const handleConfirmCancelSession = () => {
     if (!activeCourse) return;
     const res = cancelTodayCourseSession(activeCourse.id);
+
+    let teacherUndone = false;
+    if (teacherAttInfo.isPresentToday) {
+      const nextDates = teacherAttInfo.dates.filter((d) => d !== todayDateStr);
+      const nextCount = Math.max(0, teacherAttInfo.count - 1);
+      try {
+        localStorage.setItem(
+          `course_teacher_att_${activeCourse.id}`,
+          JSON.stringify({ dates: nextDates, count: nextCount })
+        );
+      } catch {
+        // ignore storage errors
+      }
+      teacherUndone = true;
+      setTeacherAttTick((t) => t + 1);
+    }
+
     setIsCancelSessionModalOpen(false);
 
-    if (res.cancelledCount === 0) {
+    if (res.cancelledCount === 0 && !teacherUndone) {
       warning(
-        `لا توجد تسجيلات حضور أو غياب مسجلة لليوم في فوج "${activeCourse.title}" لإلغائها.`,
+        `لا توجد تسجيلات حضور مسجلة لليوم في فوج "${activeCourse.title}" لإلغائها.`,
         'لا توجد تسجيلات لليوم'
       );
     } else {
       success(
-        `تم إلغاء حصة اليوم بسبب غياب الأستاذ وإلغاء تسجيلات ${res.cancelledCount} تلميذ في فوج "${res.courseTitle}" فقط واسترجاع رصيد حصصهم بالكامل.`,
-        'تم إلغاء الحصة (غياب الأستاذ)'
+        `تم التراجع عن حصة اليوم (غياب الأستاذ)${teacherUndone ? ' وإلغاء حضور الأستاذ' : ''}${res.cancelledCount > 0 ? ` وإلغاء تسجيلات ${res.cancelledCount} تلميذ` : ''} في فوج "${res.courseTitle}".`,
+        'تم التراجع عن الحصة (غياب الأستاذ)'
       );
     }
   };
@@ -3756,32 +3854,63 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                 )}
 
                 {activeCourse && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    rightIcon={<Ban size={14} color="#b91c1c" />}
-                    onClick={() => {
-                      if (attendedTodayCount + absentTodayCount === 0) {
-                        warning(
-                          `لا توجد تسجيلات حضور أو غياب مسجلة اليوم في فوج "${activeCourse.title}" لإلغائها.`,
-                          'لا توجد تسجيلات لليوم'
-                        );
-                        return;
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--color-bg-surface-secondary)',
+                        border: '1px solid var(--color-border)',
+                        fontSize: '0.78rem',
+                        fontWeight: 800,
+                        color: 'var(--color-text-primary)',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      حصة الأستاذ: {teacherAttInfo.count}
+                    </span>
+
+                    <Button
+                      variant={teacherAttInfo.isPresentToday ? 'secondary' : 'primary'}
+                      size="sm"
+                      disabled={teacherAttInfo.isPresentToday}
+                      rightIcon={<CheckCircle2 size={14} />}
+                      onClick={handleMarkTeacherPresentToday}
+                      style={{
+                        whiteSpace: 'nowrap',
+                        fontWeight: 700,
+                        backgroundColor: teacherAttInfo.isPresentToday ? '#dcfce7' : undefined,
+                        color: teacherAttInfo.isPresentToday ? '#15803d' : undefined,
+                        borderColor: teacherAttInfo.isPresentToday ? '#86efac' : undefined,
+                      }}
+                      title={
+                        teacherAttInfo.isPresentToday
+                          ? 'تم تسجيل حضور الأستاذ لهذا اليوم (يعمل مرة واحدة فقط في اليوم)'
+                          : `تسجيل حضور الأستاذ "${activeCourse.teacherName}" لحصة اليوم`
                       }
-                      setIsCancelSessionModalOpen(true);
-                    }}
-                    style={{
-                      whiteSpace: 'nowrap',
-                      backgroundColor: attendedTodayCount + absentTodayCount > 0 ? '#fef2f2' : '#ffffff',
-                      color: '#b91c1c',
-                      borderColor: attendedTodayCount + absentTodayCount > 0 ? '#fca5a5' : '#e2e8f0',
-                      fontWeight: 700,
-                      opacity: attendedTodayCount + absentTodayCount > 0 ? 1 : 0.78,
-                    }}
-                    title={`إلغاء حصة اليوم بسبب غياب الأستاذ في فوج "${activeCourse.title}" فقط`}
-                  >
-                    إلغاء الحصة (غياب الأستاذ){attendedTodayCount + absentTodayCount > 0 ? ` (${attendedTodayCount + absentTodayCount})` : ''}
-                  </Button>
+                    >
+                      {teacherAttInfo.isPresentToday ? '✓ الأستاذ حاضر اليوم' : 'تسجيل حضور الأستاذ'}
+                    </Button>
+
+                    {(teacherAttInfo.isPresentToday || attendedTodayCount + absentTodayCount > 0) && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        rightIcon={<Ban size={14} color="#b91c1c" />}
+                        onClick={() => setIsCancelSessionModalOpen(true)}
+                        style={{
+                          whiteSpace: 'nowrap',
+                          backgroundColor: '#fef2f2',
+                          color: '#b91c1c',
+                          borderColor: '#fca5a5',
+                          fontWeight: 700,
+                        }}
+                        title={`التراجع عن حضور الأستاذ وإلغاء حصة اليوم في فوج "${activeCourse.title}"`}
+                      >
+                        تراجع (غياب الأستاذ)
+                      </Button>
+                    )}
+                  </div>
                 )}
 
 
@@ -4435,7 +4564,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                       )}
                     </div>
                   </th>
-                  <th style={{ minWidth: '210px', backgroundColor: 'inherit' }}>الحضور والإجراءات</th>
+                  <th style={{ minWidth: '90px', backgroundColor: 'inherit' }}>الإجراءات</th>
                   <th style={{ backgroundColor: 'inherit' }}>الاشتراك / التجديد</th>
                   <th style={{ backgroundColor: 'inherit' }}>سجل الحصص</th>
                 </tr>
@@ -4746,12 +4875,16 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                           )}
                         </td>
                         <td>
-                          {/* Visual Circles Sessions Counter */}
-                          <SessionCircles student={std} maxCourseSessions={maxCourseSessions} />
+                          {/* Interactive Circles Sessions Selector (1..4) */}
+                          <SessionCircles
+                            student={std}
+                            maxCourseSessions={maxCourseSessions}
+                            onSelectSession={(targetCount) => handleSelectStudentSession(std, targetCount)}
+                          />
                         </td>
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            {std.status === 'inactive' ? (
+                            {std.status === 'inactive' && (
                               <Button
                                 variant="primary"
                                 size="sm"
@@ -4765,12 +4898,6 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                               >
                                 إرجاع للفوج
                               </Button>
-                            ) : (
-                              <AttendanceStatusBoxes
-                                student={std}
-                                todayDateStr={todayDateStr}
-                                onSelectStatus={handleStatusBoxClick}
-                              />
                             )}
 
                             {/* Dropdown Menu Trigger for Extra Actions */}
@@ -5361,24 +5488,22 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                       </div>
                     </div>
 
-                    {/* Middle: Sessions Circles Meter */}
+                    {/* Middle: Interactive Sessions Circles Meter */}
                     <div className="attendance-sessions-meter" style={{ backgroundColor: 'var(--color-bg-app)', padding: '12px', borderRadius: 'var(--radius-md)' }}>
                       <div style={{ marginBottom: '6px', fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-muted)' }}>
-                        استهلاك الحصص:
+                        اختر الحصة (بالضغط على الدائرة):
                       </div>
-                      <SessionCircles student={std} maxCourseSessions={maxCourseSessions} />
+                      <SessionCircles
+                        student={std}
+                        maxCourseSessions={maxCourseSessions}
+                        onSelectSession={(targetCount) => handleSelectStudentSession(std, targetCount)}
+                      />
                     </div>
 
                     {/* Bottom: Actions */}
                     <div className="attendance-card-actions" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      {/* Primary 4-Box Attendance & Absence & 3-dots Dropdown */}
-                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                        <AttendanceStatusBoxes
-                          student={std}
-                          todayDateStr={todayDateStr}
-                          onSelectStatus={handleStatusBoxClick}
-                          compact
-                        />
+                      {/* 3-dots Dropdown */}
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end', width: '100%' }}>
 
                         {/* Mobile Dropdown Menu Trigger for Extra Actions */}
                         <div style={{ position: 'relative' }}>
@@ -6140,17 +6265,12 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
             }
           />
 
-          <div className="grid grid-cols-2 md:grid-cols-1 gap-4">
-            <Input
-              label="إجمالي الحصص المقررة"
-              type="number"
-              value={editStdTotalSessions}
-              onChange={(e) => setEditStdTotalSessions(e.target.value)}
-              required
-            />
+          <div className="grid grid-cols-1 gap-4">
             <Input
               label="الحصص المستهلكة (الحضور)"
               type="number"
+              min="0"
+              max="4"
               value={editStdAttendedSessions}
               onChange={(e) => setEditStdAttendedSessions(e.target.value)}
               required
@@ -6486,14 +6606,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                 <HeartHandshake size={20} color={enrollStdIsExempt ? '#d97706' : 'var(--color-text-muted)'} />
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-1 gap-4">
-                <Input
-                  label="إجمالي الحصص المقررة للباقة"
-                  type="number"
-                  value={enrollStdTotalSessions}
-                  onChange={(e) => setEnrollStdTotalSessions(e.target.value)}
-                  required
-                />
+              <div className="grid grid-cols-1 gap-4">
                 {enrollStdIsExempt ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     <label style={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-text-secondary)' }}>
