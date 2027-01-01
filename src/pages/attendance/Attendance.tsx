@@ -1170,13 +1170,15 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
     const paidVal = isExempt ? 0 : (Number(enrollStdPaidAmount) || 0);
     const sessionsTotal = Number(enrollStdTotalSessions) || (activeCourse.totalSessionsDefault || 4);
     const remainingVal = isExempt ? 0 : Math.max(0, (activeCourse.monthlyPrice || 0) - paidVal);
-    const missedVal = enrollHasMissedSessions ? Math.max(0, parseInt(enrollStdMissedSessions, 10) || 0) : 0;
     const studentId = `std-${Date.now()}`;
     const todayStr = new Date().toISOString().split('T')[0];
-    const currentGroupSession = calculateCurrentGroupSession(activeCourse);
+
+    // If enrolling with a Smart Card, automatically mark present in manual roster UNLESS they have debt
+    const hasCard = Boolean(enrollStdCardId.trim());
+    const shouldMarkPresent = enrollMarkPresentToday && !(hasCard && remainingVal > 0 && !isExempt);
 
     const initialAttendanceLogs: SessionAttendanceLog[] = [];
-    if (enrollMarkPresentToday) {
+    if (shouldMarkPresent) {
       initialAttendanceLogs.push({
         id: `log-${Date.now()}`,
         sessionNumber: 1,
@@ -1184,8 +1186,10 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
         time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
         status: 'present',
         type: 'present',
-        method: 'manual',
-        notes: 'تسجيل الحضور الأول عند الالتحاق بالفوج',
+        method: hasCard ? 'rfid' : 'manual',
+        notes: hasCard
+          ? `تسجيل الحضور الأول بالبطاقة الذكية (${enrollStdCardId.trim()})`
+          : 'تسجيل الحضور الأول عند الالتحاق بالفوج',
       });
     }
 
@@ -1203,7 +1207,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
       totalPaid: paidVal,
       totalDebt: remainingVal,
       totalSessions: sessionsTotal,
-      attendedSessions: enrollMarkPresentToday ? 1 : 0,
+      attendedSessions: shouldMarkPresent ? 1 : 0,
       isExempt: isExempt,
       exemptionReason: isExempt ? 'معفى من تسديد مبلغ الدورة' : undefined,
       missedGroupSessions: 0,
@@ -1217,8 +1221,10 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
     setIsEnrollModalOpen(false);
     success(
       isExempt
-        ? `تم تسجيل التلميذ "${newStudent.fullName}" كمعفى في فوج "${activeCourse.title}" بنجاح!${enrollMarkPresentToday ? ' (وتم تسجيل حضوره لليوم ✓)' : ''}`
-        : `تم تسجيل التلميذ "${newStudent.fullName}" في فوج "${activeCourse.title}" بنجاح!${enrollMarkPresentToday ? ' (وتم تسجيل حضوره لليوم ✓)' : ''}`,
+        ? `تم تسجيل التلميذ "${newStudent.fullName}" كمعفى في فوج "${activeCourse.title}" بنجاح!${shouldMarkPresent ? ' (وتم تسجيل حضوره لليوم ✓)' : ''}`
+        : hasCard && remainingVal > 0
+        ? `تم تسجيل التلميذ "${newStudent.fullName}" بالبطاقة في فوج "${activeCourse.title}"، ولم يُسجل حضوره لوجود دين (${formatDZD(remainingVal)}).`
+        : `تم تسجيل التلميذ "${newStudent.fullName}" في فوج "${activeCourse.title}" بنجاح!${shouldMarkPresent ? ' (وتم تسجيل حضوره لليوم ✓)' : ''}`,
       'تمت إضافة التلميذ'
     );
   };
@@ -5633,6 +5639,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
           onEnrollNewWithCard={(cardId) => {
             handleOpenEnrollModal();
             setEnrollStdCardId(cardId);
+            setEnrollMarkPresentToday(true);
             setAttendanceViewMode('roster');
             setIsEnrollModalOpen(true);
           }}

@@ -139,10 +139,9 @@ export function validateStudentAttendanceRegistration(
   const hasDebt = !student.isExempt && totalDebt > 0;
   const attendedSessions = student.attendedSessions || 0;
 
-  // 2. Sessions Exceeded Rule: student consumed all subscription sessions → require renewal first.
+  // 2. Sessions Exceeded Rule: student consumed all subscription sessions → strictly require renewal first (no exceeding allowed).
   const totalSessions = student.totalSessions || 0;
-  const isCarriedOverCycle = logs.some((l) => l && (l.status === 'renewed' || l.type === 'renewed') && l.notes?.includes('ترحيل'));
-  if (!student.isExempt && (totalSessions > 1 || isCarriedOverCycle) && attendedSessions >= totalSessions) {
+  if (!student.isExempt && totalSessions > 0 && attendedSessions >= totalSessions) {
     return {
       allowed: false,
       blockReason: 'sessions_exceeded' as const,

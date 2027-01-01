@@ -443,6 +443,10 @@ export const SmartCardScannerTab: React.FC<SmartCardScannerTabProps> = ({
       notes: `تسجيل حضور بالبطاقة الذكية RFID (${code})`,
     });
 
+    if (activeCourse?.id !== targetCourse.id) {
+      onSelectCourse(targetCourse.id);
+    }
+
     if (res.blocked) {
       if (isAudioEnabled) playScanWarningSound();
       showScanPopup({

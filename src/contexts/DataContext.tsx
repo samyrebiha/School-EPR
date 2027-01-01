@@ -2141,12 +2141,12 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (newStatus === 'present' || newStatus === 'late') {
       const totalDebt = existingStudent.totalDebt || 0;
       const hasDebt = !existingStudent.isExempt && totalDebt > 0;
-      if (!existingStudent.isExempt && totalSessions > 1 && baseAttended >= totalSessions) {
+      if (!existingStudent.isExempt && totalSessions > 0 && baseAttended >= totalSessions) {
         return {
           studentName: existingStudent.fullName,
           attended: existingStudent.attendedSessions || 0,
           total: totalSessions,
-          isExceeded: true,
+          isExceeded: false,
           status: newStatus,
           blocked: true,
           blockReason: 'sessions_exceeded' as const,
