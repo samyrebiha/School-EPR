@@ -2250,12 +2250,12 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   /**
-   * Sets a student's attended session count directly by clicking on a session circle (1..4).
+   * Toggles a specific session slot (1..4) independently without auto-filling earlier slots.
    */
   const setStudentSessionCount = (
     courseId: string,
     studentId: string,
-    targetCount: number
+    sessionNumber: number
   ) => {
     const targetCourse = courses.find((c) => c.id === courseId);
     const existingStudent = targetCourse?.enrolledList?.find((s) => s.id === studentId);
@@ -2271,25 +2271,52 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     const total = existingStudent.totalSessions && existingStudent.totalSessions > 0 ? existingStudent.totalSessions : 4;
-    const clampedTarget = Math.max(0, Math.min(total, targetCount));
+    const targetSlot = Math.max(1, Math.min(total, sessionNumber));
     const currentAttended = existingStudent.attendedSessions || 0;
     const totalDebt = existingStudent.totalDebt || 0;
     const hasDebt = !existingStudent.isExempt && totalDebt > 0;
 
-    if (clampedTarget > currentAttended && hasDebt && clampedTarget > 2) {
-      return {
-        studentName: existingStudent.fullName,
-        attended: currentAttended,
-        total,
-        blocked: true,
-        blockReason: 'debt_second_session' as const,
-        errorTitle: 'ممنوع التسجيل - مستحقات مالية غير مسددة',
-        errorMessage: `لا يمكن تسجيل الحصة ${clampedTarget} للتلميذ "${existingStudent.fullName}" لوجود دين غير مسدد (${totalDebt.toLocaleString('fr-DZ')} دج). يُسمح بدراسة حصتين فقط بالدين!`,
-      };
+    const existingLogs = existingStudent.attendanceLogs || [];
+    const existingRenewIdx = existingLogs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
+    const existingCycleLogs = existingRenewIdx === -1 ? existingLogs : existingLogs.slice(0, existingRenewIdx);
+    const isSlotMarkedInLogs = existingCycleLogs.some((l) => {
+      const st = l?.status || l?.type;
+      return (st === 'present' || st === 'late' || st === 'single_session') && l.sessionNumber === targetSlot;
+    });
+    const hasExplicitSlotNumbers = existingCycleLogs.some((l) => {
+      const st = l?.status || l?.type;
+      return (st === 'present' || st === 'late' || st === 'single_session') && typeof l.sessionNumber === 'number' && l.sessionNumber > 0;
+    });
+    const isCurrentlyMarked = hasExplicitSlotNumbers ? isSlotMarkedInLogs : targetSlot <= currentAttended;
+
+    if (!isCurrentlyMarked) {
+      if (!existingStudent.isExempt && currentAttended >= total) {
+        return {
+          studentName: existingStudent.fullName,
+          attended: currentAttended,
+          total,
+          blocked: true,
+          blockReason: 'sessions_exceeded' as const,
+          errorTitle: 'انتهت حصص الاشتراك - تجديد مطلوب',
+          errorMessage: `التلميذ "${existingStudent.fullName}" استهلك كامل حصص اشتراكه (${currentAttended}/${total}).`,
+        };
+      }
+      if (hasDebt && currentAttended >= 2) {
+        return {
+          studentName: existingStudent.fullName,
+          attended: currentAttended,
+          total,
+          blocked: true,
+          blockReason: 'debt_second_session' as const,
+          errorTitle: 'ممنوع التسجيل - مستحقات مالية غير مسددة',
+          errorMessage: `لا يمكن تسجيل حصة جديدة للتلميذ "${existingStudent.fullName}" لوجود دين غير مسدد (${totalDebt.toLocaleString('fr-DZ')} دج). يُسمح بدراسة حصتين فقط بالدين!`,
+        };
+      }
     }
 
     markLocalWrite();
     let courseToSync: Course | null = null;
+    let nextAttendedResult = currentAttended;
     const now = new Date();
     const todayStr = now.toISOString().split('T')[0];
     const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -2305,38 +2332,47 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           const olderLogs = renewIdx === -1 ? [] : allLogs.slice(renewIdx);
 
           let nextCycleLogs = [...cycleLogs];
-          if (clampedTarget > currentAttended) {
-            const diff = clampedTarget - currentAttended;
-            const addedLogs: SessionAttendanceLog[] = [];
-            for (let k = 0; k < diff; k++) {
-              addedLogs.unshift({
-                id: `log-manual-${Date.now()}-${k}`,
-                sessionNumber: currentAttended + k + 1,
-                date: todayStr,
-                time: timeStr,
-                status: 'present',
-                type: 'present',
-                method: 'manual',
-                notes: `تحديد الحصة رقم ${currentAttended + k + 1} يدوياً`,
-              });
-            }
-            nextCycleLogs = [...addedLogs, ...nextCycleLogs];
-          } else if (clampedTarget < currentAttended) {
-            let toRemove = currentAttended - clampedTarget;
+          if (isCurrentlyMarked) {
+            let removed = false;
             nextCycleLogs = nextCycleLogs.filter((l) => {
               const st = l?.status || l?.type;
-              const isQuotaLog = st === 'present' || st === 'late' || st === 'absent_counted' || st === 'single_session';
-              if (toRemove > 0 && isQuotaLog) {
-                toRemove--;
+              const isPresentLog = st === 'present' || st === 'late' || st === 'single_session';
+              if (!removed && isPresentLog && l.sessionNumber === targetSlot) {
+                removed = true;
                 return false;
               }
               return true;
             });
+            if (!removed) {
+              nextCycleLogs = nextCycleLogs.filter((l) => {
+                const st = l?.status || l?.type;
+                const isPresentLog = st === 'present' || st === 'late' || st === 'single_session';
+                if (!removed && isPresentLog) {
+                  removed = true;
+                  return false;
+                }
+                return true;
+              });
+            }
+            nextAttendedResult = Math.max(0, currentAttended - 1);
+          } else {
+            const newLog: SessionAttendanceLog = {
+              id: `log-manual-${Date.now()}-${targetSlot}`,
+              sessionNumber: targetSlot,
+              date: todayStr,
+              time: timeStr,
+              status: 'present',
+              type: 'present',
+              method: 'manual',
+              notes: `تحديد الحصة رقم ${targetSlot} يدوياً`,
+            };
+            nextCycleLogs = [newLog, ...nextCycleLogs];
+            nextAttendedResult = Math.min(total, currentAttended + 1);
           }
 
           return {
             ...std,
-            attendedSessions: clampedTarget,
+            attendedSessions: nextAttendedResult,
             attendanceLogs: [...nextCycleLogs, ...olderLogs],
           };
         });
@@ -2357,7 +2393,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     return {
       studentName: existingStudent.fullName,
-      attended: clampedTarget,
+      attended: nextAttendedResult,
       total,
     };
   };

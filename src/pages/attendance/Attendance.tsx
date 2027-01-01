@@ -144,60 +144,54 @@ const SessionCircles: React.FC<{
   const slotsCount = Math.max(total, consumedCount);
 
   const circles = [];
+  const hasExplicitSlotNumbers = sessionLogs.some((l) => typeof l.sessionNumber === 'number' && l.sessionNumber > 0);
 
-  // 2. Student's own quota slots
+  // Student's own independent quota slots (1..4)
   for (let i = 0; i < slotsCount; i++) {
-    if (i < sessionLogs.length) {
-      const log = sessionLogs[i];
-      if (log.status === 'single_session') {
+    const slotNo = i + 1;
+    const matchedLog = hasExplicitSlotNumbers
+      ? sessionLogs.find((l) => l.sessionNumber === slotNo)
+      : i < sessionLogs.length
+      ? sessionLogs[i]
+      : undefined;
+
+    if (matchedLog) {
+      if (matchedLog.status === 'single_session') {
         circles.push({
           type: 'single_session',
           icon: '✓',
-          tooltip: `حصة ${i + 1}: حضور حصة واحدة (مسددة: ${formatDZD(log.amount || 0)} | للأستاذ: ${formatDZD(log.teacherAmount || 0)})${log.date ? ` • ${formatDateArabic(log.date)}` : ''}`,
+          tooltip: `حصة ${slotNo}: حضور حصة واحدة (مسددة: ${formatDZD(matchedLog.amount || 0)} | للأستاذ: ${formatDZD(matchedLog.teacherAmount || 0)})${matchedLog.date ? ` • ${formatDateArabic(matchedLog.date)}` : ''}`,
           bgColor: '#2563eb',
           borderColor: '#1d4ed8',
           textColor: '#ffffff',
           boxShadow: '0 2px 5px rgba(37, 99, 235, 0.35)',
         });
-      } else if (log.status === 'absent_counted') {
-        circles.push({
-          type: 'absent_counted',
-          icon: '✕',
-          tooltip: `حصة ${i + 1}: غياب محسوب (مقتطع من الرصيد)${log.date ? ` • ${formatDateArabic(log.date)}` : ''}${log.notes ? ` • ${log.notes}` : ''}`,
-          bgColor: '#ef4444',
-          borderColor: '#dc2626',
-          textColor: '#ffffff',
-          boxShadow: '0 2px 5px rgba(239, 68, 68, 0.35)',
-        });
       } else {
-        // present
         circles.push({
           type: 'present',
           icon: '✓',
-          tooltip: `حصة ${i + 1}: حضور مسجل${log.date ? ` • ${formatDateArabic(log.date)}` : ''}`,
+          tooltip: `حصة ${slotNo}: حضور مسجل${matchedLog.date ? ` • ${formatDateArabic(matchedLog.date)}` : ''}`,
           bgColor: '#10b981',
           borderColor: '#059669',
           textColor: '#ffffff',
           boxShadow: '0 2px 5px rgba(16, 185, 129, 0.35)',
         });
       }
-    } else if (i < effectiveAttended) {
-      // Carried over session or today's recorded session
+    } else if (!hasExplicitSlotNumbers && i < effectiveAttended) {
       circles.push({
         type: 'present',
         icon: '✓',
-        tooltip: `حصة ${i + 1}: حضور مسجل${i === 0 && hadAttendanceToday ? ' (اليوم)' : ''}`,
+        tooltip: `حصة ${slotNo}: حضور مسجل${i === 0 && hadAttendanceToday ? ' (اليوم)' : ''}`,
         bgColor: '#10b981',
         borderColor: '#059669',
         textColor: '#ffffff',
         boxShadow: '0 2px 5px rgba(16, 185, 129, 0.35)',
       });
     } else {
-      // Empty / remaining session
       circles.push({
         type: 'empty',
-        icon: `${i + 1}`,
-        tooltip: `حصة ${i + 1}: حصة متبقية`,
+        icon: `${slotNo}`,
+        tooltip: `حصة ${slotNo}: اضغط لتسجيل هذه الحصة`,
         bgColor: 'var(--color-bg-app, #f8fafc)',
         borderColor: 'var(--color-border, #cbd5e1)',
         textColor: 'var(--color-text-muted, #94a3b8)',
@@ -221,14 +215,13 @@ const SessionCircles: React.FC<{
               disabled={!isInteractive}
               onClick={() => {
                 if (!onSelectSession || !isInteractive) return;
-                const nextCount = sessionNumber === effectiveAttended ? sessionNumber - 1 : sessionNumber;
-                onSelectSession(nextCount);
+                onSelectSession(sessionNumber);
               }}
               title={
                 isInteractive
-                  ? sessionNumber === effectiveAttended
-                    ? `التراجع من الحصة ${sessionNumber} إلى ${sessionNumber - 1}`
-                    : `اختيار الحصة رقم ${sessionNumber}`
+                  ? c.type === 'empty'
+                    ? `تحديد الحصة رقم ${sessionNumber} فقط`
+                    : `إلغاء تحديد الحصة رقم ${sessionNumber}`
                   : c.tooltip
               }
               style={{
@@ -281,37 +274,6 @@ const SessionCircles: React.FC<{
             }}
           >
             {singleSessionCount} حصة واحدة
-          </span>
-        )}
-
-        {absentCounted > 0 && (
-          <span
-            style={{
-              padding: '1px 6px',
-              borderRadius: 'var(--radius-sm)',
-              backgroundColor: 'rgba(239, 68, 68, 0.1)',
-              color: '#dc2626',
-              fontSize: '0.6875rem',
-              fontWeight: 600,
-            }}
-          >
-            {absentCounted} غياب محسوب
-          </span>
-        )}
-
-        {absentUncounted > 0 && (
-          <span
-            style={{
-              padding: '1px 6px',
-              borderRadius: 'var(--radius-sm)',
-              backgroundColor: 'rgba(249, 115, 22, 0.1)',
-              color: '#c2410c',
-              fontSize: '0.6875rem',
-              fontWeight: 600,
-            }}
-            title={`${absentUncounted} غياب معفى: تجاوز لليوم دون خصم من الباقة، وتُحسب في الحصة القادمة`}
-          >
-            {absentUncounted} غياب معفى (تجاوز يوم)
           </span>
         )}
 
@@ -3813,23 +3775,6 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                   />
                 </div>
 
-                {activeCourse && pendingTodayCount > 0 && (
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    rightIcon={<UserX size={14} />}
-                    onClick={() => setIsBatchAbsenceModalOpen(true)}
-                    style={{
-                      whiteSpace: 'nowrap',
-                      backgroundColor: '#dc2626',
-                      borderColor: '#dc2626',
-                    }}
-                    title={`تسجيل غياب لمن لم يحضر اليوم (${pendingTodayCount} تلاميذ)`}
-                  >
-                    🛑 إنهاء الحصة وتسجيل غياب ({pendingTodayCount})
-                  </Button>
-                )}
-
                 {activeCourse && (
                   <Button
                     variant="outline"
@@ -4061,41 +4006,6 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                     {attendedTodayCount}
                   </span>
                 </button>
-
-                {absentTodayCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setTodayFilterTab('absent_today')}
-                    style={{
-                      padding: '5px 12px',
-                      borderRadius: '6px',
-                      border: todayFilterTab === 'absent_today' ? '1px solid #ef4444' : '1px solid var(--color-border)',
-                      backgroundColor: todayFilterTab === 'absent_today' ? '#ef4444' : '#ffffff',
-                      color: todayFilterTab === 'absent_today' ? '#ffffff' : 'var(--color-text-primary)',
-                      fontSize: '0.8125rem',
-                      fontWeight: todayFilterTab === 'absent_today' ? 700 : 500,
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <span>غائبون اليوم</span>
-                    <span
-                      style={{
-                        fontSize: '0.6875rem',
-                        padding: '1px 6px',
-                        borderRadius: '10px',
-                        backgroundColor: todayFilterTab === 'absent_today' ? 'rgba(255,255,255,0.25)' : '#fee2e2',
-                        color: todayFilterTab === 'absent_today' ? '#ffffff' : '#b91c1c',
-                        fontWeight: 700,
-                      }}
-                    >
-                      {absentTodayCount}
-                    </span>
-                  </button>
-                )}
 
                 <button
                   type="button"
