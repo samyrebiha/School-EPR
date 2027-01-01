@@ -42,6 +42,118 @@ function sanitizeSchoolId(schoolId?: string | null): string | null {
 }
 
 /**
+ * Tracks whether `public.course_students` row-per-student table exists in Supabase.
+ * Automatically re-checks every 30s if false so running the SQL activates row-level mode live!
+ */
+let courseStudentsTableReady: boolean | null = null;
+let lastCourseStudentsProbeAt = 0;
+
+async function ensureCourseStudentsReady(): Promise<boolean> {
+  const now = Date.now();
+  if (courseStudentsTableReady === true) return true;
+  if (courseStudentsTableReady === false && now - lastCourseStudentsProbeAt < 30000) {
+    return false;
+  }
+  lastCourseStudentsProbeAt = now;
+
+  try {
+    const { data, error } = await supabase
+      .from('course_students')
+      .select('student_id')
+      .limit(1);
+
+    if (error) {
+      courseStudentsTableReady = false;
+      return false;
+    }
+
+    // If table exists but is completely empty, auto-seed once from courses.enrolled_list
+    if (Array.isArray(data) && data.length === 0) {
+      const { data: legacyCourses } = await supabase
+        .from('courses')
+        .select('id, school_id, monthly_price, enrolled_list');
+      if (Array.isArray(legacyCourses) && legacyCourses.length > 0) {
+        const seedRows: any[] = [];
+        for (const c of legacyCourses) {
+          const list: Student[] = Array.isArray(c.enrolled_list) ? c.enrolled_list : [];
+          const price = Number(c.monthly_price) || 5000;
+          list.forEach((std, idx) => {
+            if (std && std.id) {
+              seedRows.push({
+                course_id: String(c.id),
+                student_id: String(std.id),
+                school_id: sanitizeSchoolId(c.school_id),
+                sort_order: idx,
+                student_data: reconcileStudentFinancials(std, price),
+                updated_at: new Date().toISOString(),
+              });
+            }
+          });
+        }
+        for (let i = 0; i < seedRows.length; i += 200) {
+          await supabase
+            .from('course_students')
+            .upsert(seedRows.slice(i, i + 200), { onConflict: 'course_id,student_id' });
+        }
+      }
+    }
+
+    courseStudentsTableReady = true;
+    return true;
+  } catch {
+    courseStudentsTableReady = false;
+    return false;
+  }
+}
+
+async function fetchAllCourseStudentRows(schoolId?: string): Promise<Map<string, Student[]> | null> {
+  const byCourse = new Map<string, Array<{ order: number; student: Student }>>();
+  const pageSize = 1000;
+  let from = 0;
+
+  while (true) {
+    let q = supabase
+      .from('course_students')
+      .select('course_id, student_id, sort_order, student_data')
+      .order('course_id', { ascending: true })
+      .order('sort_order', { ascending: true })
+      .range(from, from + pageSize - 1);
+
+    if (schoolId) q = q.eq('school_id', schoolId);
+
+    const { data, error } = await q;
+    if (error) {
+      courseStudentsTableReady = false;
+      return null;
+    }
+    if (!data || data.length === 0) break;
+
+    for (const row of data) {
+      if (!row || !row.course_id || !row.student_data) continue;
+      const cId = String(row.course_id);
+      if (!byCourse.has(cId)) byCourse.set(cId, []);
+      byCourse.get(cId)!.push({
+        order: Number(row.sort_order) || 0,
+        student: row.student_data as Student,
+      });
+    }
+
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  const result = new Map<string, Student[]>();
+  byCourse.forEach((arr, cId) => {
+    arr.sort((a, b) => a.order - b.order);
+    result.set(
+      cId,
+      arr.map((x) => x.student)
+    );
+  });
+  return result;
+}
+
+/**
  * Service to sync application data directly with Supabase tables
  */
 export const supabaseService = {
@@ -237,6 +349,51 @@ export const supabaseService = {
   // === COURSES ===
   async fetchCourses(schoolId?: string): Promise<Course[] | null> {
     return withRetry(async () => {
+      const useRowTable = await ensureCourseStudentsReady();
+
+      if (useRowTable) {
+        let metaQuery = supabase
+          .from('courses')
+          .select(
+            'id, school_id, title, subject, academic_level, teacher_id, teacher_name, monthly_price, max_students, total_sessions_default, enrolled_students, room_name, schedule_days, schedule_time, type, status, created_at'
+          )
+          .order('created_at', { ascending: false });
+        if (schoolId) metaQuery = metaQuery.eq('school_id', schoolId);
+
+        const [{ data: metaData, error: metaErr }, studentMap] = await Promise.all([
+          metaQuery,
+          fetchAllCourseStudentRows(schoolId),
+        ]);
+
+        if (!metaErr && metaData && studentMap) {
+          return metaData.map((c: any) => {
+            const monthlyPrice = Number(c.monthly_price) || 5000;
+            const rawList: Student[] = studentMap.get(String(c.id)) || [];
+            const enrolledList = rawList.map((s) => reconcileStudentFinancials(s, monthlyPrice));
+            return {
+              id: c.id,
+              schoolId: c.school_id || undefined,
+              title: c.title,
+              subject: c.subject,
+              academicLevel: c.academic_level,
+              teacherId: c.teacher_id,
+              teacherName: c.teacher_name,
+              monthlyPrice,
+              maxStudents: c.max_students || 25,
+              totalSessionsDefault: c.total_sessions_default || 4,
+              enrolledStudents: enrolledList.length,
+              roomName: c.room_name || '',
+              scheduleDays: c.schedule_days || [],
+              scheduleTime: c.schedule_time || '',
+              type: c.type || 'group',
+              status: c.status || 'active',
+              enrolledList,
+            };
+          });
+        }
+      }
+
+      // Fallback when course_students table has not been created yet
       let query = supabase.from('courses').select('*').order('created_at', { ascending: false });
       if (schoolId) query = query.eq('school_id', schoolId);
 
@@ -270,6 +427,88 @@ export const supabaseService = {
     });
   },
 
+  /**
+   * Lightweight (~1 KB) single-student row upsert into `public.course_students`.
+   * Automatically falls back to `upsertCourse` only if `course_students` table does not exist yet.
+   */
+  async upsertCourseStudent(
+    courseId: string,
+    student: Student,
+    options?: {
+      schoolId?: string;
+      monthlyPrice?: number;
+      sortOrder?: number;
+      fallbackCourse?: Course;
+    }
+  ): Promise<{ success: boolean } | null> {
+    return withRetry(async () => {
+      const useRowTable = await ensureCourseStudentsReady();
+      const targetSchoolId = sanitizeSchoolId(options?.schoolId || options?.fallbackCourse?.schoolId || null);
+      const price = Number(options?.monthlyPrice ?? options?.fallbackCourse?.monthlyPrice) || 5000;
+      const cleanStudent = reconcileStudentFinancials(student, price);
+
+      if (useRowTable) {
+        const payload: any = {
+          course_id: String(courseId),
+          student_id: String(cleanStudent.id),
+          school_id: targetSchoolId,
+          student_data: cleanStudent,
+          updated_at: new Date().toISOString(),
+        };
+        if (typeof options?.sortOrder === 'number' && options.sortOrder >= 0) {
+          payload.sort_order = options.sortOrder;
+        }
+
+        const { error } = await supabase
+          .from('course_students')
+          .upsert(payload, { onConflict: 'course_id,student_id' });
+
+        if (!error) {
+          return { success: true };
+        }
+        console.warn('Supabase course_students upsert notice:', error.message);
+      }
+
+      if (options?.fallbackCourse) {
+        const res = await supabaseService.upsertCourse(options.fallbackCourse, targetSchoolId || undefined, {
+          skipMerge: true,
+        });
+        return { success: !!(res && res.success) };
+      }
+      return { success: false };
+    });
+  },
+
+  /**
+   * Lightweight single-student row delete from `public.course_students`.
+   */
+  async deleteCourseStudent(
+    courseId: string,
+    studentId: string,
+    options?: { schoolId?: string; fallbackCourse?: Course }
+  ): Promise<boolean | null> {
+    return withRetry(async () => {
+      const useRowTable = await ensureCourseStudentsReady();
+      if (useRowTable) {
+        const { error } = await supabase
+          .from('course_students')
+          .delete()
+          .eq('course_id', String(courseId))
+          .eq('student_id', String(studentId));
+        if (!error) return true;
+      }
+
+      if (options?.fallbackCourse) {
+        const res = await supabaseService.upsertCourse(options.fallbackCourse, options.schoolId, {
+          deletedStudentIds: [studentId],
+          skipMerge: true,
+        });
+        return !!(res && res.success);
+      }
+      return false;
+    });
+  },
+
   async upsertCourse(
     course: Course,
     schoolId?: string,
@@ -281,7 +520,9 @@ export const supabaseService = {
         ? course.enrolledList.map((s) => reconcileStudentFinancials(s, course.monthlyPrice))
         : [];
 
-      if (!options?.skipMerge) {
+      const useRowTable = await ensureCourseStudentsReady();
+
+      if (!useRowTable && !options?.skipMerge) {
         try {
           // Fetch current enrolled_list directly from Supabase to prevent concurrent overwrite
           const { data: remoteData, error: fetchErr } = await supabase
@@ -444,6 +685,57 @@ export const supabaseService = {
       }
 
       finalEnrolledList = finalEnrolledList.map((s) => reconcileStudentFinancials(s, course.monthlyPrice));
+
+      if (useRowTable) {
+        // 1. Lightweight course metadata upsert (no giant enrolled_list JSON!)
+        const { error: metaErr } = await supabase.from('courses').upsert({
+          id: String(course.id),
+          school_id: targetSchoolId,
+          title: course.title,
+          subject: course.subject,
+          academic_level: course.academicLevel,
+          teacher_id: course.teacherId || null,
+          teacher_name: course.teacherName || null,
+          monthly_price: Number(course.monthlyPrice) || 5000,
+          max_students: Number(course.maxStudents) || 25,
+          total_sessions_default: Number(course.totalSessionsDefault) || 4,
+          enrolled_students: finalEnrolledList.length,
+          room_name: course.roomName || null,
+          schedule_days: course.scheduleDays || [],
+          schedule_time: course.scheduleTime || null,
+          type: course.type || 'group',
+          status: course.status || 'active',
+        });
+
+        // 2. Delete explicitly removed student rows if any
+        if (options?.deletedStudentIds && options.deletedStudentIds.length > 0) {
+          await supabase
+            .from('course_students')
+            .delete()
+            .eq('course_id', String(course.id))
+            .in('student_id', options.deletedStudentIds.map(String));
+        }
+
+        // 3. Batch upsert student rows into course_students
+        const rows = finalEnrolledList.map((std, idx) => ({
+          course_id: String(course.id),
+          student_id: String(std.id),
+          school_id: targetSchoolId,
+          sort_order: idx,
+          student_data: std,
+          updated_at: new Date().toISOString(),
+        }));
+        for (let i = 0; i < rows.length; i += 200) {
+          await supabase
+            .from('course_students')
+            .upsert(rows.slice(i, i + 200), { onConflict: 'course_id,student_id' });
+        }
+
+        if (metaErr) {
+          console.warn('Supabase course metadata notice:', metaErr.message);
+        }
+        return { success: !metaErr, enrolledList: finalEnrolledList };
+      }
 
       const { error } = await supabase.from('courses').upsert({
         id: String(course.id),

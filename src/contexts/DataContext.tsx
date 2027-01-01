@@ -407,6 +407,52 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     lastLocalWriteRef.current = Date.now();
   };
 
+  // Always-fresh ref for courses so rapid checkbox clicks never read stale state
+  const coursesRef = useRef<Course[]>(courses);
+  useEffect(() => {
+    coursesRef.current = courses;
+  }, [courses]);
+
+  // Debounced per-course sync so fast consecutive clicks batch into ONE clean Supabase write
+  const courseSyncTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const debouncedUpsertCourse = (courseId: string, schoolId: string) => {
+    if (courseSyncTimersRef.current[courseId]) {
+      clearTimeout(courseSyncTimersRef.current[courseId]);
+    }
+    courseSyncTimersRef.current[courseId] = setTimeout(() => {
+      delete courseSyncTimersRef.current[courseId];
+      const latestCourse = coursesRef.current.find((c) => c.id === courseId);
+      if (latestCourse) {
+        markLocalWrite();
+        safeSync.upsertCourse(latestCourse, latestCourse.schoolId || schoolId, { skipMerge: true });
+      }
+    }, 450);
+  };
+
+  // Ultra-lightweight (~1 KB) per-student debounced row sync into `public.course_students`
+  const studentSyncTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const debouncedUpsertStudent = (courseId: string, studentId: string, schoolId: string) => {
+    const timerKey = `${courseId}::${studentId}`;
+    if (studentSyncTimersRef.current[timerKey]) {
+      clearTimeout(studentSyncTimersRef.current[timerKey]);
+    }
+    studentSyncTimersRef.current[timerKey] = setTimeout(() => {
+      delete studentSyncTimersRef.current[timerKey];
+      const latestCourse = coursesRef.current.find((c) => c.id === courseId);
+      if (!latestCourse) return;
+      const list = latestCourse.enrolledList || [];
+      const idx = list.findIndex((s) => s.id === studentId);
+      if (idx === -1) return;
+      markLocalWrite();
+      safeSync.upsertCourseStudent(courseId, list[idx], {
+        schoolId: latestCourse.schoolId || schoolId,
+        monthlyPrice: latestCourse.monthlyPrice,
+        sortOrder: idx,
+        fallbackCourse: latestCourse,
+      });
+    }, 300);
+  };
+
   // Bandwidth & Egress Protection: Track last remote fetch timestamp to prevent excessive egress consumption
   const lastFetchTimeRef = useRef<number>(0);
 
@@ -520,6 +566,34 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         options
       ),
     deleteCourse: (id: string) => safeSupabaseCall(() => supabaseService.deleteCourse(id), 'delete_course', id),
+    upsertCourseStudent: (
+      courseId: string,
+      student: Student,
+      opts?: { schoolId?: string; monthlyPrice?: number; sortOrder?: number; fallbackCourse?: Course }
+    ) =>
+      safeSupabaseCall(
+        () => supabaseService.upsertCourseStudent(courseId, student, opts),
+        'upsert_course_student',
+        {
+          courseId,
+          student,
+          monthlyPrice: opts?.monthlyPrice,
+          sortOrder: opts?.sortOrder,
+          fallbackCourse: opts?.fallbackCourse,
+        },
+        opts?.schoolId
+      ),
+    deleteCourseStudent: (
+      courseId: string,
+      studentId: string,
+      opts?: { schoolId?: string; fallbackCourse?: Course }
+    ) =>
+      safeSupabaseCall(
+        () => supabaseService.deleteCourseStudent(courseId, studentId, opts),
+        'delete_course_student',
+        { courseId, studentId, fallbackCourse: opts?.fallbackCourse },
+        opts?.schoolId
+      ),
     upsertClassroom: (r: Classroom, sId?: string) => safeSupabaseCall(() => supabaseService.upsertClassroom(r, sId), 'upsert_classroom', r, sId),
     deleteClassroom: (id: string) => safeSupabaseCall(() => supabaseService.deleteClassroom(id), 'delete_classroom', id),
     insertTransaction: (tx: PaymentTransaction, sId?: string) => safeSupabaseCall(() => supabaseService.insertTransaction(tx, sId), 'insert_transaction', tx, sId),
@@ -534,10 +608,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const refreshData = async (silent: boolean = false): Promise<boolean> => {
     if (isRefreshing) return false;
     // Prevent background refresh from overwriting data right after user made a local change
-    if (silent && Date.now() - lastLocalWriteRef.current < 4000) {
+    if (silent && Date.now() - lastLocalWriteRef.current < 8000) {
       setTimeout(() => {
         refreshData(true);
-      }, 4200);
+      }, 8200);
       return false;
     }
     // Bandwidth / Egress protection: Throttle silent background refreshes (min 15s interval)
@@ -900,6 +974,49 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         'postgres_changes',
         { event: '*', schema: 'public', table: 'courses' },
         triggerDebouncedRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'course_students' },
+        (payload: any) => {
+          // Ignore echo of our own recent local writes
+          if (Date.now() - lastLocalWriteRef.current < 3500) return;
+
+          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+            const row = payload.new;
+            if (!row || !row.course_id || !row.student_data) return;
+            const cId = String(row.course_id);
+            const incomingStd = row.student_data as Student;
+            setCourses((prev) => {
+              const next = prev.map((c) => {
+                if (c.id !== cId) return c;
+                const cleanStd = reconcileStudentFinancials(incomingStd, c.monthlyPrice);
+                const list = c.enrolledList || [];
+                const exists = list.some((s) => s.id === cleanStd.id);
+                const nextList = exists
+                  ? list.map((s) => (s.id === cleanStd.id ? cleanStd : s))
+                  : [...list, cleanStd];
+                return { ...c, enrolledList: nextList, enrolledStudents: nextList.length };
+              });
+              coursesRef.current = next;
+              return next;
+            });
+          } else if (payload.eventType === 'DELETE') {
+            const oldRow = payload.old;
+            if (!oldRow || !oldRow.course_id || !oldRow.student_id) return;
+            const cId = String(oldRow.course_id);
+            const sId = String(oldRow.student_id);
+            setCourses((prev) => {
+              const next = prev.map((c) => {
+                if (c.id !== cId) return c;
+                const nextList = (c.enrolledList || []).filter((s) => s.id !== sId);
+                return { ...c, enrolledList: nextList, enrolledStudents: nextList.length };
+              });
+              coursesRef.current = next;
+              return next;
+            });
+          }
+        }
       )
       .on(
         'postgres_changes',
@@ -1594,7 +1711,19 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
 
     if (updatedCourseToSync) {
-      safeSync.upsertCourse(updatedCourseToSync, (updatedCourseToSync as Course).schoolId || currentSchool.id);
+      const uc = updatedCourseToSync as Course;
+      const list = uc.enrolledList || [];
+      const idx = list.findIndex((s) => s.id === student.id);
+      if (idx !== -1) {
+        safeSync.upsertCourseStudent(courseId, list[idx], {
+          schoolId: uc.schoolId || currentSchool.id,
+          monthlyPrice: uc.monthlyPrice,
+          sortOrder: idx,
+          fallbackCourse: uc,
+        });
+      } else {
+        safeSync.upsertCourse(uc, uc.schoolId || currentSchool.id);
+      }
     }
 
     // If there is initial debt, record it (only for regular subscription)
@@ -1690,7 +1819,11 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
 
     if (updatedCourseToSync) {
-      safeSync.upsertCourse(updatedCourseToSync, (updatedCourseToSync as Course).schoolId || currentSchool.id, { deletedStudentIds: [studentId] });
+      const uc = updatedCourseToSync as Course;
+      safeSync.deleteCourseStudent(courseId, studentId, {
+        schoolId: uc.schoolId || currentSchool.id,
+        fallbackCourse: uc,
+      });
     }
   };
 
@@ -1733,7 +1866,16 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
 
     coursesToSync.forEach((uc) => {
-      safeSync.upsertCourse(uc, uc.schoolId || currentSchool.id);
+      const list = uc.enrolledList || [];
+      const idx = list.findIndex((s) => s.id === updatedStudent.id);
+      if (idx !== -1) {
+        safeSync.upsertCourseStudent(uc.id, list[idx], {
+          schoolId: uc.schoolId || currentSchool.id,
+          monthlyPrice: uc.monthlyPrice,
+          sortOrder: idx,
+          fallbackCourse: uc,
+        });
+      }
     });
 
     // Update related debts if name, phone, debt amount, or price changed
@@ -1927,7 +2069,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
 
     if (courseToSync) {
-      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id);
+      const uc = courseToSync as Course;
+      coursesRef.current = coursesRef.current.map((c) => (c.id === uc.id ? uc : c));
+      debouncedUpsertStudent(courseId, studentId, uc.schoolId || currentSchool.id);
     }
 
     return {
@@ -1985,7 +2129,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     );
 
     if (courseToSync) {
-      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id, { skipMerge: true });
+      const uc = courseToSync as Course;
+      coursesRef.current = coursesRef.current.map((c) => (c.id === uc.id ? uc : c));
+      debouncedUpsertStudent(courseId, studentId, uc.schoolId || currentSchool.id);
     }
 
     return {
@@ -2057,7 +2203,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
 
     if (courseToSync) {
-      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id);
+      const uc = courseToSync as Course;
+      coursesRef.current = coursesRef.current.map((c) => (c.id === uc.id ? uc : c));
+      debouncedUpsertStudent(courseId, studentId, uc.schoolId || currentSchool.id);
     }
 
     return {
@@ -2236,7 +2384,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     );
 
     if (courseToSync) {
-      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id, { skipMerge: true });
+      const uc = courseToSync as Course;
+      coursesRef.current = coursesRef.current.map((c) => (c.id === uc.id ? uc : c));
+      debouncedUpsertStudent(courseId, studentId, uc.schoolId || currentSchool.id);
     }
 
     return {
@@ -2250,14 +2400,15 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   /**
-   * Toggles a specific session slot (1..4) independently without auto-filling earlier slots.
+   * Toggles a specific session checkbox (1..4) independently.
+   * Normalizes any legacy logs without explicit sessionNumber so checking/unchecking never shifts other slots.
    */
   const setStudentSessionCount = (
     courseId: string,
     studentId: string,
     sessionNumber: number
   ) => {
-    const targetCourse = courses.find((c) => c.id === courseId);
+    const targetCourse = coursesRef.current.find((c) => c.id === courseId);
     const existingStudent = targetCourse?.enrolledList?.find((s) => s.id === studentId);
     if (!targetCourse || !existingStudent) {
       return {
@@ -2272,39 +2423,90 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const total = existingStudent.totalSessions && existingStudent.totalSessions > 0 ? existingStudent.totalSessions : 4;
     const targetSlot = Math.max(1, Math.min(total, sessionNumber));
-    const currentAttended = existingStudent.attendedSessions || 0;
     const totalDebt = existingStudent.totalDebt || 0;
     const hasDebt = !existingStudent.isExempt && totalDebt > 0;
 
-    const existingLogs = existingStudent.attendanceLogs || [];
-    const existingRenewIdx = existingLogs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
-    const existingCycleLogs = existingRenewIdx === -1 ? existingLogs : existingLogs.slice(0, existingRenewIdx);
-    const isSlotMarkedInLogs = existingCycleLogs.some((l) => {
-      const st = l?.status || l?.type;
-      return (st === 'present' || st === 'late' || st === 'single_session') && l.sessionNumber === targetSlot;
-    });
-    const hasExplicitSlotNumbers = existingCycleLogs.some((l) => {
-      const st = l?.status || l?.type;
-      return (st === 'present' || st === 'late' || st === 'single_session') && typeof l.sessionNumber === 'number' && l.sessionNumber > 0;
-    });
-    const isCurrentlyMarked = hasExplicitSlotNumbers ? isSlotMarkedInLogs : targetSlot <= currentAttended;
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0];
+    const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-    if (!isCurrentlyMarked) {
-      if (!existingStudent.isExempt && currentAttended >= total) {
+    // Normalize current cycle present logs so every checked slot has an explicit unique sessionNumber (1..total)
+    const normalizeCyclePresentLogs = (std: Student) => {
+      const allLogs = std.attendanceLogs || [];
+      const renewIdx = allLogs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
+      const cycleLogs = renewIdx === -1 ? allLogs : allLogs.slice(0, renewIdx);
+      const olderLogs = renewIdx === -1 ? [] : allLogs.slice(renewIdx);
+
+      const isPresent = (l: SessionAttendanceLog) => {
+        const st = l?.status || l?.type;
+        return st === 'present' || st === 'late' || st === 'single_session';
+      };
+
+      const nonPresentCycleLogs = cycleLogs.filter((l) => !isPresent(l));
+      const rawPresent = cycleLogs.filter(isPresent).slice().reverse(); // oldest first
+
+      const usedSlots = new Set<number>();
+      const normalizedPresent: SessionAttendanceLog[] = [];
+
+      // First pass: keep logs that already have valid unique sessionNumber
+      for (const l of rawPresent) {
+        if (typeof l.sessionNumber === 'number' && l.sessionNumber >= 1 && l.sessionNumber <= total && !usedSlots.has(l.sessionNumber)) {
+          usedSlots.add(l.sessionNumber);
+          normalizedPresent.push(l);
+        }
+      }
+      // Second pass: assign lowest unused slot to any legacy log without sessionNumber
+      for (const l of rawPresent) {
+        if (normalizedPresent.includes(l)) continue;
+        let nextSlot = 1;
+        while (usedSlots.has(nextSlot) && nextSlot <= total) nextSlot++;
+        if (nextSlot <= total) {
+          usedSlots.add(nextSlot);
+          normalizedPresent.push({ ...l, sessionNumber: nextSlot });
+        }
+      }
+      // Third pass: if attendedSessions > normalizedPresent.length, backfill missing slots
+      const legacyCount = std.attendedSessions || 0;
+      while (normalizedPresent.length < Math.min(total, legacyCount)) {
+        let nextSlot = 1;
+        while (usedSlots.has(nextSlot) && nextSlot <= total) nextSlot++;
+        if (nextSlot > total) break;
+        usedSlots.add(nextSlot);
+        normalizedPresent.push({
+          id: `log-norm-${Date.now()}-${nextSlot}`,
+          sessionNumber: nextSlot,
+          date: todayStr,
+          time: timeStr,
+          status: 'present',
+          type: 'present',
+          method: 'manual',
+          notes: `حصة ${nextSlot}`,
+        });
+      }
+
+      return { normalizedPresent, usedSlots, nonPresentCycleLogs, olderLogs };
+    };
+
+    const preview = normalizeCyclePresentLogs(existingStudent);
+    const isCurrentlyChecked = preview.usedSlots.has(targetSlot);
+    const currentCheckedCount = preview.usedSlots.size;
+
+    if (!isCurrentlyChecked) {
+      if (!existingStudent.isExempt && currentCheckedCount >= total) {
         return {
           studentName: existingStudent.fullName,
-          attended: currentAttended,
+          attended: currentCheckedCount,
           total,
           blocked: true,
           blockReason: 'sessions_exceeded' as const,
           errorTitle: 'انتهت حصص الاشتراك - تجديد مطلوب',
-          errorMessage: `التلميذ "${existingStudent.fullName}" استهلك كامل حصص اشتراكه (${currentAttended}/${total}).`,
+          errorMessage: `التلميذ "${existingStudent.fullName}" استهلك كامل حصص اشتراكه (${currentCheckedCount}/${total}).`,
         };
       }
-      if (hasDebt && currentAttended >= 2) {
+      if (hasDebt && currentCheckedCount >= 2) {
         return {
           studentName: existingStudent.fullName,
-          attended: currentAttended,
+          attended: currentCheckedCount,
           total,
           blocked: true,
           blockReason: 'debt_second_session' as const,
@@ -2315,47 +2517,21 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     markLocalWrite();
-    let courseToSync: Course | null = null;
-    let nextAttendedResult = currentAttended;
-    const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    const timeStr = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    let nextAttendedResult = currentCheckedCount;
 
-    setCourses((prev) =>
-      prev.map((c) => {
+    setCourses((prev) => {
+      const nextCourses = prev.map((c) => {
         if (c.id !== courseId) return c;
         const updatedList = (c.enrolledList || []).map((std) => {
           if (std.id !== studentId) return std;
-          const allLogs = std.attendanceLogs || [];
-          const renewIdx = allLogs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
-          const cycleLogs = renewIdx === -1 ? allLogs : allLogs.slice(0, renewIdx);
-          const olderLogs = renewIdx === -1 ? [] : allLogs.slice(renewIdx);
+          const { normalizedPresent, usedSlots, nonPresentCycleLogs, olderLogs } = normalizeCyclePresentLogs(std);
 
-          let nextCycleLogs = [...cycleLogs];
-          if (isCurrentlyMarked) {
-            let removed = false;
-            nextCycleLogs = nextCycleLogs.filter((l) => {
-              const st = l?.status || l?.type;
-              const isPresentLog = st === 'present' || st === 'late' || st === 'single_session';
-              if (!removed && isPresentLog && l.sessionNumber === targetSlot) {
-                removed = true;
-                return false;
-              }
-              return true;
-            });
-            if (!removed) {
-              nextCycleLogs = nextCycleLogs.filter((l) => {
-                const st = l?.status || l?.type;
-                const isPresentLog = st === 'present' || st === 'late' || st === 'single_session';
-                if (!removed && isPresentLog) {
-                  removed = true;
-                  return false;
-                }
-                return true;
-              });
-            }
-            nextAttendedResult = Math.max(0, currentAttended - 1);
+          let nextPresentLogs: SessionAttendanceLog[];
+          if (usedSlots.has(targetSlot)) {
+            // Uncheck ONLY targetSlot
+            nextPresentLogs = normalizedPresent.filter((l) => l.sessionNumber !== targetSlot);
           } else {
+            // Check ONLY targetSlot
             const newLog: SessionAttendanceLog = {
               id: `log-manual-${Date.now()}-${targetSlot}`,
               sessionNumber: targetSlot,
@@ -2366,9 +2542,11 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               method: 'manual',
               notes: `تحديد الحصة رقم ${targetSlot} يدوياً`,
             };
-            nextCycleLogs = [newLog, ...nextCycleLogs];
-            nextAttendedResult = Math.min(total, currentAttended + 1);
+            nextPresentLogs = [...normalizedPresent, newLog];
           }
+
+          nextAttendedResult = nextPresentLogs.length;
+          const nextCycleLogs = [...nextPresentLogs.slice().reverse(), ...nonPresentCycleLogs];
 
           return {
             ...std,
@@ -2377,19 +2555,17 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           };
         });
 
-        const updatedCourse: Course = {
+        return {
           ...c,
           schoolId: c.schoolId || currentSchool.id,
           enrolledList: updatedList,
         };
-        courseToSync = updatedCourse;
-        return updatedCourse;
-      })
-    );
+      });
+      coursesRef.current = nextCourses;
+      return nextCourses;
+    });
 
-    if (courseToSync) {
-      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id);
-    }
+    debouncedUpsertStudent(courseId, studentId, targetCourse.schoolId || currentSchool.id);
 
     return {
       studentName: existingStudent.fullName,
@@ -2496,6 +2672,20 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const defaultTotal = c.totalSessionsDefault && c.totalSessionsDefault > 0 ? c.totalSessionsDefault : 4;
         const defaultPrice = c.monthlyPrice && c.monthlyPrice > 0 ? c.monthlyPrice : 1500;
 
+        // Collect last 3 distinct session dates in this group
+        const allCourseDates = new Set<string>();
+        (c.enrolledList || []).forEach((s) => {
+          (s.attendanceLogs || []).forEach((l) => {
+            const st = l?.status || l?.type;
+            if (l?.date && (st === 'present' || st === 'late' || st === 'single_session')) {
+              allCourseDates.add(l.date);
+            }
+          });
+        });
+        const last3CourseDates = new Set(
+          Array.from(allCourseDates).sort((a, b) => b.localeCompare(a)).slice(0, 3)
+        );
+
         const updatedList = (c.enrolledList || []).map((std, idx) => {
           if (std.status === 'inactive') {
             return std;
@@ -2503,12 +2693,6 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
           const logs = std.attendanceLogs || [];
           const latestRenewIdx = logs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
-          const cycleLogs = latestRenewIdx === -1 ? logs : logs.slice(0, latestRenewIdx);
-          const hasCycleSessions = cycleLogs.some((l) => {
-            const st = l?.status || l?.type;
-            return st === 'present' || st === 'late' || st === 'absent_counted' || st === 'absent_uncounted' || st === 'single_session';
-          });
-
           const attended = std.attendedSessions || 0;
           const total = std.totalSessions && std.totalSessions > 0 ? std.totalSessions : defaultTotal;
 
@@ -2519,16 +2703,18 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             (hasSingleSessionLogs && !hasCourseSubscription) ||
             (!!std.notes?.includes('حصة واحدة') && !hasCourseSubscription);
 
-          const hasPaidAny = cycleLogs.some(
-            (l) => l && (l.status === 'payment' || l.type === 'payment') && (l.amount || 0) > 0
-          );
+          const wasInLast3Sessions =
+            last3CourseDates.size === 0 ||
+            logs.some((l) => {
+              const st = l?.status || l?.type;
+              return (
+                l?.date &&
+                last3CourseDates.has(l.date) &&
+                (st === 'present' || st === 'late' || st === 'single_session')
+              );
+            });
 
-          const isUnpaidNeverPaidOrOneSession =
-            !std.isExempt &&
-            (isSingleSessionStudent ||
-              ((std.totalDebt || 0) > 0 && (!hasPaidAny || attended <= 1)));
-
-          if (archiveInactive && isUnpaidNeverPaidOrOneSession) {
+          if (archiveInactive && (isSingleSessionStudent || !wasInLast3Sessions)) {
             archivedCount++;
             return {
               ...std,
@@ -2559,9 +2745,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             };
             return reconcileStudentFinancials(updatedStd, effectivePrice);
           } else {
-            // Mid-package (e.g. 3/4 -> 1 remaining paid session) -> carry over remaining sessions as 0/1 خالص
+            // Mid-package (e.g. 3/4 -> 1 remaining session out of 4) -> keep totalSessions = 4 and preserve attended progress
             carriedOverCount++;
-            const remaining = Math.max(1, total - attended);
+            const remaining = Math.max(1, 4 - attended);
             const markerLog: SessionAttendanceLog = {
               id: `carry-month-${nowTs}-${idx}`,
               sessionNumber: 0,
@@ -2569,12 +2755,12 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               time: '00:00',
               status: 'renewed',
               type: 'renewed',
-              notes: `بداية شهر جديد (${startDate}) — ترحيل ${remaining} حصة متبقية خالصة`,
+              notes: `بداية شهر جديد (${startDate}) — متبقي ${remaining} حصة من أصل 4`,
             };
             const updatedStd: Student = {
               ...std,
-              attendedSessions: 0,
-              totalSessions: remaining,
+              attendedSessions: attended,
+              totalSessions: 4,
               totalDebt: std.isExempt ? 0 : (std.totalDebt || 0),
               attendanceLogs: [markerLog, ...logs],
             };
@@ -2637,7 +2823,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     );
 
     if (courseToSync) {
-      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id, { skipMerge: true });
+      const uc = courseToSync as Course;
+      coursesRef.current = coursesRef.current.map((c) => (c.id === uc.id ? uc : c));
+      debouncedUpsertStudent(courseId, studentId, uc.schoolId || currentSchool.id);
     }
   };
 
@@ -2974,7 +3162,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
 
     if (courseToSync) {
-      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id);
+      const uc = courseToSync as Course;
+      coursesRef.current = coursesRef.current.map((c) => (c.id === uc.id ? uc : c));
+      debouncedUpsertStudent(courseId, studentId, uc.schoolId || currentSchool.id);
     }
 
     // Clear out any old debt records for this student in this course from Supabase and local state
@@ -3275,7 +3465,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
 
     if (courseToSync) {
-      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id, { skipMerge: true });
+      const uc = courseToSync as Course;
+      coursesRef.current = coursesRef.current.map((c) => (c.id === uc.id ? uc : c));
+      debouncedUpsertStudent(courseId, studentId, uc.schoolId || currentSchool.id);
     }
 
     if (!found) return null;
@@ -3317,7 +3509,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             if (std.id === studentId) {
               studentName = std.fullName;
               attended = (std.attendedSessions || 0) + 1;
-              total = Math.max(std.totalSessions || 5, attended);
+              total = Math.max(std.totalSessions || 1, attended);
 
               const newLog: SessionAttendanceLog = {
                 id: `log-ss-${Date.now()}`,
@@ -3326,9 +3518,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 time: timeStr,
                 status: 'single_session',
                 type: 'single_session',
-                amount: sessionPrice,
-                teacherAmount: teacherAmount,
-                notes: notes || `تسجيل حضور حصة واحدة مسددة (${sessionPrice} دج - نصيب الأستاذ: ${teacherAmount} دج)`,
+                amount: 0,
+                teacherAmount: 0,
+                notes: notes || 'إضافة حصة جديدة',
               };
 
               return {
@@ -3350,7 +3542,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
 
     if (courseToSync) {
-      safeSync.upsertCourse(courseToSync, (courseToSync as Course).schoolId || currentSchool.id);
+      const uc = courseToSync as Course;
+      coursesRef.current = coursesRef.current.map((c) => (c.id === uc.id ? uc : c));
+      debouncedUpsertStudent(courseId, studentId, uc.schoolId || currentSchool.id);
     }
 
     if (sessionPrice > 0) {
@@ -3505,7 +3699,19 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     });
 
     if (updatedCourseToSync) {
-      safeSync.upsertCourse(updatedCourseToSync, (updatedCourseToSync as Course).schoolId || currentSchool.id);
+      const uc = updatedCourseToSync as Course;
+      const list = uc.enrolledList || [];
+      const idx = targetStudentId ? list.findIndex((s) => s.id === targetStudentId) : -1;
+      if (idx !== -1) {
+        safeSync.upsertCourseStudent(uc.id, list[idx], {
+          schoolId: uc.schoolId || currentSchool.id,
+          monthlyPrice: uc.monthlyPrice,
+          sortOrder: idx,
+          fallbackCourse: uc,
+        });
+      } else {
+        safeSync.upsertCourse(uc, uc.schoolId || currentSchool.id);
+      }
     }
 
     // 2. Handle Debt Record update or deletion

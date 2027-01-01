@@ -67,15 +67,19 @@ import { CourseSelect } from './CourseSelect';
 const SessionCircles: React.FC<{
   student: Student;
   maxCourseSessions?: number;
+  isSingleSession?: boolean;
   onSelectSession?: (targetCount: number) => void;
+  onAddExtraSession?: () => void;
 }> = ({
   student,
   maxCourseSessions = 0,
+  isSingleSession = false,
   onSelectSession,
+  onAddExtraSession,
 }) => {
-  const total = student.totalSessions && student.totalSessions > 0 ? student.totalSessions : 4;
+  const baseTotal = student.totalSessions && student.totalSessions > 0 ? student.totalSessions : 4;
   const attended = student.attendedSessions || 0;
-  const isExceeded = attended > total;
+  const isExceeded = !isSingleSession && attended > baseTotal;
 
   const allLogs = student.attendanceLogs || [];
   const todayStr = new Date().toISOString().split('T')[0];
@@ -101,50 +105,38 @@ const SessionCircles: React.FC<{
     }
   }
 
-  // Filter ONLY real quota-consuming session attendance logs (present, absent_counted, single_session).
-  // Excused absence (absent_uncounted) is a skip/pass for that day and DOES NOT consume a quota slot.
-  // The slot remains an empty gray circle waiting for the next session when the student attends.
+  // Filter ONLY real present attendance logs (no absence logs, no same-day deduplication so multiple session slots on the same day all show!)
   const rawSessionLogs = currentCycleRawLogs
-    .filter((l) => l.status === 'present' || l.status === 'absent_counted' || l.status === 'single_session')
+    .filter((l) => l.status === 'present' || l.status === 'late' || l.status === 'single_session')
     .slice()
     .reverse();
 
-  // Deduplicate: ensure today's date only counts at most once
-  const seenDates = new Set<string>();
+  // Deduplicate only by explicit sessionNumber when present
+  const seenSlots = new Set<number>();
   const sessionLogs = rawSessionLogs.filter((l) => {
-    if (l.date && l.date === todayStr) {
-      if (seenDates.has(todayStr)) return false;
-      seenDates.add(todayStr);
+    if (typeof l.sessionNumber === 'number' && l.sessionNumber > 0) {
+      if (seenSlots.has(l.sessionNumber)) return false;
+      seenSlots.add(l.sessionNumber);
     }
     return true;
   });
 
-  // All session logs in this cycle (including excused absences) to calculate total participated sessions
-  const allCycleSessionLogs = currentCycleRawLogs.filter((l) => {
-    const s = l.status || l.type;
-    return s === 'present' || s === 'absent_counted' || s === 'absent_uncounted' || s === 'single_session';
-  });
-
+  const hasExplicitSlotNumbers = sessionLogs.some((l) => typeof l.sessionNumber === 'number' && l.sessionNumber > 0);
   const hadAttendanceToday = (allLogs || []).some(
     (l) => l.date === todayStr && (l.status === 'present' || l.status === 'single_session')
   );
 
-  // Effective attended sessions: exactly matches the deduplicated quota count, guaranteed >= 1 if attended today
-  const effectiveAttended = Math.max(attended, sessionLogs.length, hadAttendanceToday ? 1 : 0);
+  const effectiveAttended = hasExplicitSlotNumbers
+    ? sessionLogs.length
+    : Math.max(attended, sessionLogs.length, hadAttendanceToday ? 1 : 0);
 
-  const studentCycleProgress = Math.max(effectiveAttended, allCycleSessionLogs.length);
-  const missedGroupSessions = 0;
-
-  const excusedLogs = currentCycleRawLogs.filter((l) => l.status === 'absent_uncounted');
-  const absentCounted = sessionLogs.filter((l) => l.status === 'absent_counted').length;
   const singleSessionCount = sessionLogs.filter((l) => l.status === 'single_session').length;
-  const absentUncounted = excusedLogs.length;
-
-  const consumedCount = Math.max(effectiveAttended, sessionLogs.length);
-  const slotsCount = Math.max(total, consumedCount);
+  const total = isSingleSession ? Math.max(1, effectiveAttended) : baseTotal;
+  const slotsCount = isSingleSession
+    ? Math.max(1, effectiveAttended)
+    : Math.max(total, effectiveAttended, ...sessionLogs.map((l) => l.sessionNumber || 0));
 
   const circles = [];
-  const hasExplicitSlotNumbers = sessionLogs.some((l) => typeof l.sessionNumber === 'number' && l.sessionNumber > 0);
 
   // Student's own independent quota slots (1..4)
   for (let i = 0; i < slotsCount; i++) {
@@ -225,29 +217,57 @@ const SessionCircles: React.FC<{
                   : c.tooltip
               }
               style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '50%',
+                width: '30px',
+                height: '30px',
+                borderRadius: '7px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '0.72rem',
+                fontSize: '0.78rem',
                 fontWeight: 800,
                 backgroundColor: c.bgColor,
                 color: c.textColor,
-                border: c.isDashed ? `2px dashed ${c.borderColor}` : `2px solid ${c.borderColor}`,
+                border: c.isDashed ? `1.5px dashed ${c.borderColor}` : `1.5px solid ${c.borderColor}`,
                 boxShadow: c.boxShadow,
                 cursor: isInteractive ? 'pointer' : 'default',
                 userSelect: 'none',
                 flexShrink: 0,
                 padding: 0,
-                transition: 'transform 0.12s ease',
+                transition: 'all 0.12s ease',
               }}
             >
               {c.icon || sessionNumber}
             </button>
           );
         })}
+
+        {isSingleSession && onAddExtraSession && student.status !== 'inactive' && (
+          <button
+            type="button"
+            onClick={onAddExtraSession}
+            title="إضافة حصة جديدة (لأصحاب الحصة الواحدة)"
+            style={{
+              width: '30px',
+              height: '30px',
+              borderRadius: '7px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '1rem',
+              fontWeight: 900,
+              backgroundColor: '#eff6ff',
+              color: '#2563eb',
+              border: '1.5px solid #2563eb',
+              cursor: 'pointer',
+              userSelect: 'none',
+              flexShrink: 0,
+              padding: 0,
+              transition: 'all 0.12s ease',
+            }}
+          >
+            +
+          </button>
+        )}
       </div>
 
       {/* Numerical Counter & Status Badges */}
@@ -633,7 +653,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
   >('all');
 
   // Toggle Switch: Auto-move students who attended today to the bottom of the list
-  const [moveAttendedToBottom, setMoveAttendedToBottom] = useState<boolean>(true);
+  const [moveAttendedToBottom] = useState<boolean>(false);
 
   const todayDateStr = new Date().toISOString().split('T')[0];
 
@@ -1905,30 +1925,14 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
   }
   const [printedSingleSessionReceipt, setPrintedSingleSessionReceipt] = useState<SingleSessionReceiptData | null>(null);
 
+  const handleAddExtraSession = (student: Student) => {
+    if (!activeCourse) return;
+    const res = recordSingleSessionAttendance(activeCourse.id, student.id, 0, 0, 'إضافة حصة جديدة');
+    success(`تمت إضافة حصة جديدة للتلميذ "${res.studentName}" (${res.attended}/${res.total}).`, 'تمت إضافة حصة');
+  };
+
   const openSingleSessionModal = (student: Student) => {
-    setStudentForSingleSession(student);
-    const defaultTotal = student.totalSessions || activeCourse?.totalSessionsDefault || 5;
-    const coursePrice = activeCourse?.monthlyPrice || 1500;
-    const defSessionPrice = Math.round(coursePrice / (defaultTotal > 0 ? defaultTotal : 5));
-
-    const teacher = teachers.find((t) => t.id === activeCourse?.teacherId);
-    let defTeacherAmt = 0;
-    if (teacher) {
-      if (teacher.compensationType === 'fixed_per_student' || (teacher.compensationType as string) === 'fixed_per_course') {
-        const fixedRate = teacher.fixedRatePerStudent !== undefined ? teacher.fixedRatePerStudent : (teacher.fixedCourseRate || 1000);
-        defTeacherAmt = Math.round(fixedRate / (defaultTotal > 0 ? defaultTotal : 5));
-      } else {
-        const comm = teacher.commissionPercentage !== undefined ? teacher.commissionPercentage : 60;
-        defTeacherAmt = Math.round(defSessionPrice * (comm / 100));
-      }
-    } else {
-      defTeacherAmt = Math.round(defSessionPrice * 0.6);
-    }
-
-    setSingleSessionPrice(String(defSessionPrice || 1000));
-    setSingleSessionTeacherAmount(String(defTeacherAmt || 600));
-    setSingleSessionDate(new Date().toISOString().split('T')[0]);
-    setSingleSessionNotes('');
+    handleAddExtraSession(student);
   };
 
   // Convert Single Session to Course Modal State & Handlers
@@ -2786,7 +2790,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
     const todayAr = formatDateArabic(todayDateStr);
     const nowTime = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
     const rawList = activeCourse.enrolledList || [];
-    const enrolled = rawList.filter((s) => {
+    const filteredEnrolled = rawList.filter((s) => {
       if (includeArchived) return true;
       if (s.status !== 'inactive') return true;
       // Include archived student ONLY if they actually had activity inside the requested date range
@@ -2796,6 +2800,14 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
         );
       }
       return false;
+    });
+
+    // Sort so students with 1st session (1/4, 0/4) appear at the bottom of the PDF list
+    const enrolled = [...filteredEnrolled].sort((a, b) => {
+      const attA = a.attendedSessions || 0;
+      const attB = b.attendedSessions || 0;
+      if (attB !== attA) return attB - attA;
+      return (a.fullName || '').localeCompare(b.fullName || '', 'ar');
     });
 
     const getStudentReportLogs = (std: Student) => {
@@ -2846,24 +2858,47 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
         const currentLogs = getStudentReportLogs(std);
 
         const attended = std.attendedSessions || 0;
-        const total = std.totalSessions || activeCourse.totalSessionsDefault || 4;
+        const total = 4;
         const isAttendedToday = isStudentAttendedToday(std);
-        const isAbsentToday = isStudentAbsentToday(std);
-        const isExceeded = attended > total;
-        const missedGroupSessions = 0;
 
-        // Visual session boxes
-        const boxesCount = Math.max(total, attended);
+        // Visual session boxes matching the 4-checkbox UI + blue '+' for extra single sessions
+        const presentSlots = new Set<number>();
+        const presentLogsInReport = currentLogs.filter(
+          (l) => l.status === 'present' || l.type === 'present' || l.status === 'late' || l.type === 'late'
+        );
+        const hasExplicitSlots = presentLogsInReport.some((l) => typeof l.sessionNumber === 'number' && l.sessionNumber >= 1 && l.sessionNumber <= 4);
+        if (hasExplicitSlots) {
+          presentLogsInReport.forEach((l) => {
+            if (l.sessionNumber && l.sessionNumber >= 1 && l.sessionNumber <= 4) presentSlots.add(l.sessionNumber);
+          });
+        } else {
+          for (let s = 1; s <= Math.min(4, attended); s++) presentSlots.add(s);
+        }
+
+        const extraSingleCount = currentLogs.filter(
+          (l) => l.status === 'single_session' || l.type === 'single_session'
+        ).length;
+
+        const isSingleStd = isStudentSingleSession(std);
         const boxesHtml: string[] = [];
-        for (let i = 0; i < boxesCount; i++) {
-          if (i < attended) {
+        if (isSingleStd) {
+          const singleCount = Math.max(1, extraSingleCount || attended);
+          for (let eIdx = 0; eIdx < singleCount; eIdx++) {
             boxesHtml.push(
-              `<span style="width: 19px; height: 19px; border: 1.5px solid #1e293b; border-radius: 3px; background-color: #f0fdf4; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; color: #15803d; flex-shrink: 0;" title="حصة مستهلكة">✓</span>`
+              `<span style="width: 22px; height: 22px; border: 1.5px solid #1d4ed8; border-radius: 5px; background-color: #2563eb; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; color: #ffffff; flex-shrink: 0;">✓</span>`
             );
-          } else {
-            boxesHtml.push(
-              `<span style="width: 19px; height: 19px; border: 1.5px dashed #94a3b8; border-radius: 3px; background-color: #ffffff; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;" title="حصة متبقية"></span>`
-            );
+          }
+        } else {
+          for (let slot = 1; slot <= 4; slot++) {
+            if (presentSlots.has(slot)) {
+              boxesHtml.push(
+                `<span style="width: 22px; height: 22px; border: 1.5px solid #059669; border-radius: 5px; background-color: #10b981; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; color: #ffffff; flex-shrink: 0;">✓</span>`
+              );
+            } else {
+              boxesHtml.push(
+                `<span style="width: 22px; height: 22px; border: 1.5px dashed #94a3b8; border-radius: 5px; background-color: #f8fafc; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 800; color: #64748b; flex-shrink: 0;">${slot}</span>`
+              );
+            }
           }
         }
 
@@ -2885,12 +2920,11 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
 
         return `
         <tr style="border-bottom: 1px solid #cbd5e1; background-color: ${
-          isAttendedToday ? '#f0fdf4' : isAbsentToday ? '#fef2f2' : idx % 2 === 0 ? '#ffffff' : '#f8fafc'
+          isAttendedToday ? '#f0fdf4' : idx % 2 === 0 ? '#ffffff' : '#f8fafc'
         };">
           <td style="padding: 6px 5px; text-align: center; font-weight: bold; border: 1px solid #cbd5e1;">${idx + 1}</td>
           <td style="padding: 6px 8px; font-weight: bold; font-size: 11.5px; border: 1px solid #cbd5e1;">
             ${std.fullName}
-            ${missedGroupSessions > 0 ? `<div style="font-size: 9px; color: #b45309; font-weight: normal; margin-top: 1px;">⚠️ التحاق متأخر (فاتته ${missedGroupSessions} حصص)</div>` : ''}
             ${std.isExempt ? `<span style="font-size: 8.5px; background: #fef3c7; color: #92400e; padding: 1px 4px; border-radius: 3px; margin-right: 4px;">تلميذ معفى</span>` : ''}
           </td>
           <td style="padding: 6px 6px; font-family: monospace; font-size: 10.5px; text-align: center; border: 1px solid #cbd5e1; direction: ltr;">
@@ -2900,17 +2934,14 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
             <div style="display: flex; align-items: center; justify-content: center; gap: 3px; flex-wrap: wrap;">
               ${boxesHtml.join('')}
             </div>
-            <div style="font-size: 10.5px; font-weight: 800; font-family: monospace; color: ${isExceeded ? '#dc2626' : '#0f172a'}; margin-top: 2px;">
-              ${attended} / ${total} حصص
-              ${isExceeded ? `<span style="color: #dc2626; font-size: 9px; background: #fee2e2; padding: 1px 3px; border-radius: 3px; margin-right: 2px;">+${attended - total}</span>` : ''}
+            <div style="font-size: 10.5px; font-weight: 800; font-family: monospace; color: #0f172a; margin-top: 2px;">
+              ${Math.min(4, attended)} / ${total} حصص
             </div>
           </td>
           <td style="padding: 6px 6px; text-align: center; border: 1px solid #cbd5e1; font-size: 10.5px;">
             ${
               isAttendedToday
                 ? `<span style="color: #15803d; font-weight: 800; background: #dcfce7; padding: 2px 6px; border-radius: 4px; border: 1px solid #86efac; display: inline-block;">✓ حاضر اليوم</span>`
-                : isAbsentToday
-                ? `<span style="color: #b91c1c; font-weight: 800; background: #fee2e2; padding: 2px 6px; border-radius: 4px; border: 1px solid #fca5a5; display: inline-block;">✗ غائب اليوم</span>`
                 : `<span style="color: #64748b; font-weight: 600;">— في الانتظار</span>`
             }
           </td>
@@ -4308,54 +4339,6 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                     </button>
                   )}
                 </div>
-
-                {/* Toggle Switch: Auto-move attended to bottom */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <label
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      cursor: 'pointer',
-                      fontSize: '0.8125rem',
-                      fontWeight: 600,
-                      color: 'var(--color-text-secondary)',
-                      userSelect: 'none',
-                    }}
-                    title="عند التفعيل: الطالب الذي يسجل حضوره اليوم ينزل تلقائياً إلى أسفل القائمة لإبقاء من لم يحضر في الأعلى"
-                  >
-                    <div
-                      onClick={(e) => {
-                        e.preventDefault();
-                        setMoveAttendedToBottom(!moveAttendedToBottom);
-                      }}
-                      style={{
-                        position: 'relative',
-                        width: '38px',
-                        height: '22px',
-                        backgroundColor: moveAttendedToBottom ? 'var(--color-primary, #2563eb)' : '#cbd5e1',
-                        borderRadius: '20px',
-                        transition: 'background-color 0.2s ease',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div
-                        style={{
-                          position: 'absolute',
-                          top: '2px',
-                          left: moveAttendedToBottom ? '18px' : '2px',
-                          width: '18px',
-                          height: '18px',
-                          backgroundColor: '#ffffff',
-                          borderRadius: '50%',
-                          boxShadow: '0 1px 3px rgba(0,0,0,0.25)',
-                          transition: 'left 0.2s ease',
-                        }}
-                      />
-                    </div>
-                    <span>نقل الحاضرين لأسفل</span>
-                  </label>
-                </div>
               </div>
             </div>
 
@@ -4789,7 +4772,9 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                           <SessionCircles
                             student={std}
                             maxCourseSessions={maxCourseSessions}
+                            isSingleSession={isSingleSession}
                             onSelectSession={(targetCount) => handleSelectStudentSession(std, targetCount)}
+                            onAddExtraSession={isSingleSession ? () => handleAddExtraSession(std) : undefined}
                           />
                         </td>
                         <td>
@@ -5406,7 +5391,9 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                       <SessionCircles
                         student={std}
                         maxCourseSessions={maxCourseSessions}
+                        isSingleSession={isSingleSession}
                         onSelectSession={(targetCount) => handleSelectStudentSession(std, targetCount)}
+                        onAddExtraSession={isSingleSession ? () => handleAddExtraSession(std) : undefined}
                       />
                     </div>
 
@@ -5728,10 +5715,22 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
           let previewStaying = 0;
           let previewArchived = 0;
 
+          const allCourseDates = new Set<string>();
+          enrolledList.forEach((s) => {
+            (s.attendanceLogs || []).forEach((l) => {
+              const st = l?.status || l?.type;
+              if (l?.date && (st === 'present' || st === 'late' || st === 'single_session')) {
+                allCourseDates.add(l.date);
+              }
+            });
+          });
+          const last3CourseDates = new Set(
+            Array.from(allCourseDates).sort((a, b) => b.localeCompare(a)).slice(0, 3)
+          );
+
           enrolledList.forEach((std) => {
             const logs = std.attendanceLogs || [];
             const latestRenewIdx = logs.findIndex((l) => l && (l.status === 'renewed' || l.type === 'renewed'));
-            const attended = std.attendedSessions || 0;
             const hasSingleSessionLogs = logs.some((l) => l && (l.status === 'single_session' || l.type === 'single_session'));
             const hasCourseSubscription =
               latestRenewIdx !== -1 || ((std.totalSessions || 0) > 1 && !std.notes?.includes('حصة واحدة'));
@@ -5739,17 +5738,18 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
               (hasSingleSessionLogs && !hasCourseSubscription) ||
               (!!std.notes?.includes('حصة واحدة') && !hasCourseSubscription);
 
-            const cycleLogs = latestRenewIdx === -1 ? logs : logs.slice(0, latestRenewIdx);
-            const hasPaidAny = cycleLogs.some(
-              (l) => l && (l.status === 'payment' || l.type === 'payment') && (l.amount || 0) > 0
-            );
+            const wasInLast3Sessions =
+              last3CourseDates.size === 0 ||
+              logs.some((l) => {
+                const st = l?.status || l?.type;
+                return (
+                  l?.date &&
+                  last3CourseDates.has(l.date) &&
+                  (st === 'present' || st === 'late' || st === 'single_session')
+                );
+              });
 
-            const isUnpaidNeverPaidOrOneSession =
-              !std.isExempt &&
-              (isSingleSessionStudent ||
-                ((std.totalDebt || 0) > 0 && (!hasPaidAny || attended <= 1)));
-
-            if (newMonthArchiveInactive && isUnpaidNeverPaidOrOneSession) {
+            if (newMonthArchiveInactive && (isSingleSessionStudent || !wasInLast3Sessions)) {
               previewArchived++;
             } else {
               previewStaying++;
@@ -5780,10 +5780,10 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
               >
                 <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>ماذا سيحدث في الشهر الجديد؟</div>
                 <div>
-                  • <strong>{previewStaying}</strong> تلميذ <strong>سيبقون في القائمة</strong> (المشتركون الخالصون والمعفيون): من أنهى حصصه يبدأ شهراً جديداً ({defaultTotal} حصص)، ومن بقيت له حصص تبقى له كما هي.
+                  • <strong>{previewStaying}</strong> تلميذ <strong>سيبقون في القائمة</strong> (من حضر ضمن آخر 3 تسجيلات في الفوج).
                 </div>
                 <div>
-                  • <strong>{previewArchived}</strong> تلميذ <strong>سيُخفَون إلى الأرشيف</strong> (القدامى الذين لم يخلصوا أبداً أو حضروا حصة واحدة فقط) دون حذف سجلاتهم، ويمكن إرجاعهم في أي وقت.
+                  • <strong>{previewArchived}</strong> تلميذ <strong>سيُخفَون إلى الأرشيف</strong> (الذين لم يكونوا ضمن آخر 3 تسجيلات في الفوج + أصحاب الحصة الواحدة) دون حذف سجلاتهم.
                 </div>
               </div>
 
@@ -5804,7 +5804,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ initialViewMode }) => {
                   checked={newMonthArchiveInactive}
                   onChange={(e) => setNewMonthArchiveInactive(e.target.checked)}
                 />
-                <span>إخفاء القدامى (الذين لم يخلصوا أبداً أو حضروا حصة واحدة فقط) بنقلهم للأرشيف</span>
+                <span>أرشفة التلاميذ الذين لم يكونوا ضمن آخر 3 تسجيلات في الفوج + أصحاب الحصة الواحدة</span>
               </label>
             </div>
           );

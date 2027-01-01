@@ -9,6 +9,8 @@ export interface OfflineQueueItem {
     | 'delete_teacher'
     | 'upsert_course'
     | 'delete_course'
+    | 'upsert_course_student'
+    | 'delete_course_student'
     | 'upsert_classroom'
     | 'delete_classroom'
     | 'insert_transaction'
@@ -100,6 +102,28 @@ export const offlineQueue = {
           }
           case 'delete_course':
             success = !!(await supabaseService.deleteCourse(item.payload));
+            break;
+          case 'upsert_course_student': {
+            const stdRes = await supabaseService.upsertCourseStudent(
+              item.payload.courseId,
+              item.payload.student,
+              {
+                schoolId: item.schoolId,
+                monthlyPrice: item.payload.monthlyPrice,
+                sortOrder: item.payload.sortOrder,
+                fallbackCourse: item.payload.fallbackCourse,
+              }
+            );
+            success = !!(stdRes && stdRes.success);
+            break;
+          }
+          case 'delete_course_student':
+            success = !!(
+              await supabaseService.deleteCourseStudent(item.payload.courseId, item.payload.studentId, {
+                schoolId: item.schoolId,
+                fallbackCourse: item.payload.fallbackCourse,
+              })
+            );
             break;
           case 'upsert_classroom':
             success = !!(await supabaseService.upsertClassroom(item.payload, item.schoolId));
